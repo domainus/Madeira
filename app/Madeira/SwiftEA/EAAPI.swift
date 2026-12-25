@@ -239,7 +239,7 @@ final class EAAPI: @unchecked Sendable {
     }
 
     func signIn(authorizationCode code: String) async throws -> EASession {
-        lock.lock(); let verifier = codeVerifier; lock.unlock()
+        let verifier = lock.withLock { codeVerifier }
         guard let verifier else { throw EAAPIError.invalid("no-login-started") }
         let json = try await token(["grant_type": "authorization_code", "code": code, "code_verifier": verifier,
                                     "redirect_uri": Self.redirect, "token_format": "JWS"], method: "oauth-code")
@@ -267,17 +267,18 @@ final class EAAPI: @unchecked Sendable {
     func validSession() async throws -> EASession {
         guard let current = stored() else { throw EAAPIError.signedOut }
         if current.accessExpires.timeIntervalSinceNow > 300 { return current }
-        lock.lock()
-        if let refreshing { lock.unlock(); return try await refreshing.value }
-        let task = Task { () throws -> EASession in
-            let json = try await self.token(["grant_type": "refresh_token", "refresh_token": current.refreshToken], method: "oauth-refresh")
-            let session = try Self.session(from: json, previous: current)
-            self.store(session)
-            return session
+        let (task, isOwner): (Task<EASession, Error>, Bool) = lock.withLock {
+            if let existing = refreshing { return (existing, false) }
+            let created = Task { () throws -> EASession in
+                let json = try await self.token(["grant_type": "refresh_token", "refresh_token": current.refreshToken], method: "oauth-refresh")
+                let session = try Self.session(from: json, previous: current)
+                self.store(session)
+                return session
+            }
+            refreshing = created
+            return (created, true)
         }
-        refreshing = task
-        lock.unlock()
-        defer { lock.lock(); refreshing = nil; lock.unlock() }
+        defer { if isOwner { lock.withLock { refreshing = nil } } }
         do {
             return try await task.value
         } catch EAAPIError.http(let status) where status == 400 || status == 401 || status == 403 {

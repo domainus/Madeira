@@ -111,7 +111,7 @@ final class LibraryGridHostController: UIViewController, UICollectionViewDelegat
         view.addSubview(collection)
         collectionView = collection
         // The card size is a pinch; this element gives VoiceOver, Switch Control and Voice Control the same choice.
-        let size = LibraryGridSizeElement(accessibilityContainer: view)
+        let size = LibraryGridSizeElement(accessibilityContainer: view as Any)
         size.host = self
         sizeElement = size
         view.accessibilityElements = [size, collection]
@@ -151,8 +151,10 @@ final class LibraryGridHostController: UIViewController, UICollectionViewDelegat
         installZoomIdleSignals()
         // The glow mode (Original / New / Off) switched live: the glows come or go.
         glowModeObserver = NotificationCenter.default.addObserver(forName: AmbientGlowSettings.changed, object: nil, queue: .main) { [weak self] _ in
-            self?.layoutObject.invalidateLayout()
-            self?.glow?.modeChanged()
+            MainActor.assumeIsolated {
+                self?.layoutObject.invalidateLayout()
+                self?.glow?.modeChanged()
+            }
         }
         // Covers landed: the cards showing them take them, one pass for everything that landed since the last frame.
         coverUpdates = LibraryCoverCache.shared.batches.sink { [weak self] keys in

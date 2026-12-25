@@ -2623,7 +2623,8 @@ struct ContentView: View {
             library.error = "Wait for peer-to-peer save sync to finish before starting a game."
             return
         }
-        if IrohSyncSetting.shared.on, IrohSyncSetting.shared.autoPull, IrohSync.shared.isPaired,
+        let isPatch = GamePatchRunner.isPatchEntry(entry)
+        if !isPatch, IrohSyncSetting.shared.on, IrohSyncSetting.shared.autoPull, IrohSync.shared.isPaired,
            entry.desktop != true, !irohReady {
             Task { @MainActor in
                 await IrohSync.shared.prepareLaunch(for: entry)
@@ -2695,7 +2696,7 @@ struct ContentView: View {
         let program = entry.desktop == true ? "explorer.exe"
             : entry.launchWindowsPath.split(separator: "\\").last.map(String.init) ?? entry.launchWindowsPath
         LogStore.shared.startSessionLog(program: program)
-        library.begin(entry)
+        library.begin(entry, remember: !isPatch)
         runWineFullSequence(profile: entry)
     }
 
