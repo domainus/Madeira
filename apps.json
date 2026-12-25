@@ -1,19 +1,20 @@
 {
-  "name": "Madeira Nightly",
-  "identifier": "com.willfaust.madeora.nightly",
-  "subtitle": "Nightly builds of Madeira",
-  "description": "Nightly test builds of Madeira. Each build's full source code is attached to its GitHub release.",
-  "website": "https://github.com/camhoc/Madeira",
-  "iconURL": "https://raw.githubusercontent.com/camhoc/Madeira/main/app/Madeira/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png",
+  "name": "Madeira (domainus fork)",
+  "identifier": "com.domainus.madeira.nightly",
+  "sourceURL": "https://raw.githubusercontent.com/domainus/Madeira/main/apps.json",
+  "subtitle": "Fork builds of Madeira (DLsite, JAST USA, iroh P2P saves)",
+  "description": "Public fork of Madeira maintained at github.com/domainus/Madeira.",
+  "website": "https://github.com/domainus/Madeira",
+  "iconURL": "https://raw.githubusercontent.com/domainus/Madeira/main/app/Madeira/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png",
   "tintColor": "#E8772E",
   "apps": [
     {
       "name": "Madeira",
       "bundleIdentifier": "com.willfaust.madeora",
-      "developerName": "camhawk",
+      "developerName": "domainus",
       "subtitle": "Windows games on iPhone and iPad",
-      "localizedDescription": "Windows games on iPhone and iPad. Source code for each build: github.com/willfaust/Madeira/releases (0.3.0 and newer), github.com/camhoc/Madeira/releases (older)",
-      "iconURL": "https://raw.githubusercontent.com/camhoc/Madeira/main/app/Madeira/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png",
+      "localizedDescription": "Windows games on iPhone and iPad. Fork source: github.com/domainus/Madeira (earlier releases: github.com/willfaust/Madeira and github.com/camhoc/Madeira)",
+      "iconURL": "https://raw.githubusercontent.com/domainus/Madeira/main/app/Madeira/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png",
       "tintColor": "#E8772E",
       "version": "0.3.6",
       "buildVersion": "306",
@@ -281,7 +282,7 @@
       "caption": "Snow, lights and fireworks for Christmas, a Pause button in the in-game menu, vibration with touch controls, and many repairs for games that stall or crash.",
       "date": "2026-12-24",
       "tintColor": "#E8772E",
-      "imageURL": "https://raw.githubusercontent.com/camhoc/Madeira/main/news/news-card.png",
+      "imageURL": "https://raw.githubusercontent.com/domainus/Madeira/main/news/news-card.png",
       "url": "https://github.com/willfaust/Madeira/releases/tag/v0.3.6",
       "appID": "com.willfaust.madeora",
       "notify": true
@@ -292,7 +293,7 @@
       "caption": "Madeira tries known fixes by itself when a game fails the same way twice, safer downloads and save backups, GOG cloud saves are back, and many repairs for games that stall or crash.",
       "date": "2026-12-24",
       "tintColor": "#E8772E",
-      "imageURL": "https://raw.githubusercontent.com/camhoc/Madeira/main/news/news-card.png",
+      "imageURL": "https://raw.githubusercontent.com/domainus/Madeira/main/news/news-card.png",
       "url": "https://github.com/willfaust/Madeira/releases/tag/v0.3.4",
       "appID": "com.willfaust.madeora",
       "notify": true
@@ -303,7 +304,7 @@
       "caption": "MIDI music, screen effects, smooth motion, the Amazon store, GOG and Xbox cloud saves, and many repairs for games that stall or crash.",
       "date": "2026-12-23",
       "tintColor": "#E8772E",
-      "imageURL": "https://raw.githubusercontent.com/camhoc/Madeira/main/news/news-card.png",
+      "imageURL": "https://raw.githubusercontent.com/domainus/Madeira/main/news/news-card.png",
       "url": "https://github.com/camhoc/Madeira/releases/tag/0.2.236-og",
       "appID": "com.willfaust.madeora",
       "notify": true
@@ -314,7 +315,7 @@
       "caption": "Choose Wine iOS or Wine Linux per game, new and updated game lists, and fixes for games that stall or crash. Xbox sign-in no longer closes the app.",
       "date": "2026-12-23",
       "tintColor": "#E8772E",
-      "imageURL": "https://raw.githubusercontent.com/camhoc/Madeira/main/news/news-card.png",
+      "imageURL": "https://raw.githubusercontent.com/domainus/Madeira/main/news/news-card.png",
       "url": "https://github.com/camhoc/Madeira/releases/tag/0.2.235-og",
       "appID": "com.willfaust.madeora",
       "notify": true
@@ -325,7 +326,7 @@
       "caption": "The Xbox library with Game Pass, Logitech mouse side buttons, Settings > Link Discord, and fixes for games that stall or crash.",
       "date": "2026-12-23",
       "tintColor": "#E8772E",
-      "imageURL": "https://raw.githubusercontent.com/camhoc/Madeira/main/news/news-card.png",
+      "imageURL": "https://raw.githubusercontent.com/domainus/Madeira/main/news/news-card.png",
       "url": "https://github.com/camhoc/Madeira/releases/tag/0.2.234-og",
       "appID": "com.willfaust.madeora",
       "notify": true
@@ -336,7 +337,7 @@
       "caption": "Steam client offer for games that need it, a tip when Steam is not found, JIT app stays open, and fixes for games that stall or crash.",
       "date": "2026-12-22",
       "tintColor": "#E8772E",
-      "imageURL": "https://raw.githubusercontent.com/camhoc/Madeira/main/news/news-card.png",
+      "imageURL": "https://raw.githubusercontent.com/domainus/Madeira/main/news/news-card.png",
       "url": "https://github.com/camhoc/Madeira/releases/tag/0.2.233-og",
       "appID": "com.willfaust.madeora",
       "notify": true
@@ -347,7 +348,7 @@
       "caption": "Metal API menu, late drive opening, Roblox Studio sign-in, Low Power notice, and per-game fixes for several games.",
       "date": "2026-12-22",
       "tintColor": "#E8772E",
-      "imageURL": "https://raw.githubusercontent.com/camhoc/Madeira/main/news/news-card.png",
+      "imageURL": "https://raw.githubusercontent.com/domainus/Madeira/main/news/news-card.png",
       "url": "https://github.com/camhoc/Madeira/releases/tag/0.2.232-og",
       "appID": "com.willfaust.madeora",
       "notify": true
@@ -358,7 +359,7 @@
       "caption": "Steam Cloud, Epic DLC, Battle.net and Ubisoft launcher fixes, steadier Play counting, and per-game fixes for many games.",
       "date": "2026-12-22",
       "tintColor": "#E8772E",
-      "imageURL": "https://raw.githubusercontent.com/camhoc/Madeira/main/news/news-card.png",
+      "imageURL": "https://raw.githubusercontent.com/domainus/Madeira/main/news/news-card.png",
       "url": "https://github.com/camhoc/Madeira/releases/tag/0.2.231-og",
       "appID": "com.willfaust.madeora",
       "notify": true
@@ -369,7 +370,7 @@
       "caption": "Rapid fire on touch buttons, a movable Windows desktop, plain words for crash codes and a Phantom Liberty download fix.",
       "date": "2026-12-22",
       "tintColor": "#E8772E",
-      "imageURL": "https://raw.githubusercontent.com/camhoc/Madeira/main/news/news-card.png",
+      "imageURL": "https://raw.githubusercontent.com/domainus/Madeira/main/news/news-card.png",
       "url": "https://github.com/camhoc/Madeira/releases/tag/0.2.230-og",
       "appID": "com.willfaust.madeora",
       "notify": true
@@ -380,7 +381,7 @@
       "caption": "Steam client picker, 39 more game lists, and Direct3D 8 and DirectDraw options for older games.",
       "date": "2026-12-21",
       "tintColor": "#E8772E",
-      "imageURL": "https://raw.githubusercontent.com/camhoc/Madeira/main/news/news-card.png",
+      "imageURL": "https://raw.githubusercontent.com/domainus/Madeira/main/news/news-card.png",
       "url": "https://github.com/camhoc/Madeira/releases/tag/0.2.229-og",
       "appID": "com.willfaust.madeora",
       "notify": true
@@ -391,7 +392,7 @@
       "caption": "Wine 12 fixes (off), memory limit in the FPS overlay, and Digimon Story Time Stranger settings.",
       "date": "2026-12-21",
       "tintColor": "#E8772E",
-      "imageURL": "https://raw.githubusercontent.com/camhoc/Madeira/main/news/news-card.png",
+      "imageURL": "https://raw.githubusercontent.com/domainus/Madeira/main/news/news-card.png",
       "url": "https://github.com/camhoc/Madeira/releases/tag/0.2.225-og",
       "appID": "com.willfaust.madeora",
       "notify": true
@@ -402,7 +403,7 @@
       "caption": "8-way D-pad and Latch, new recommended settings, and a MetalVulkan option for Vulkan games.",
       "date": "2026-12-21",
       "tintColor": "#E8772E",
-      "imageURL": "https://raw.githubusercontent.com/camhoc/Madeira/main/news/news-card.png",
+      "imageURL": "https://raw.githubusercontent.com/domainus/Madeira/main/news/news-card.png",
       "url": "https://github.com/camhoc/Madeira/releases/tag/0.2.224-og",
       "appID": "com.willfaust.madeora",
       "notify": true
@@ -413,7 +414,7 @@
       "caption": "Game pages now list new fixes with a switch for each.",
       "date": "2026-12-20",
       "tintColor": "#E8772E",
-      "imageURL": "https://raw.githubusercontent.com/camhoc/Madeira/main/news/news-card.png",
+      "imageURL": "https://raw.githubusercontent.com/domainus/Madeira/main/news/news-card.png",
       "url": "https://github.com/camhoc/Madeira/releases/tag/0.2.221-og",
       "appID": "com.willfaust.madeora",
       "notify": true
@@ -424,7 +425,7 @@
       "caption": "Game logs now upload after every run (off switch: Settings > Logs > Send crash reports).",
       "date": "2026-12-18",
       "tintColor": "#E8772E",
-      "imageURL": "https://raw.githubusercontent.com/camhoc/Madeira/main/news/news-card.png",
+      "imageURL": "https://raw.githubusercontent.com/domainus/Madeira/main/news/news-card.png",
       "url": "https://github.com/camhoc/Madeira/releases/tag/0.2.216-og",
       "appID": "com.willfaust.madeora",
       "notify": true
@@ -435,7 +436,7 @@
       "caption": "Wine Linux, Rocket League settings and OpenGL are back. Not tested on a device yet: please send a log with Get Help if something breaks.",
       "date": "2026-12-17",
       "tintColor": "#E8772E",
-      "imageURL": "https://raw.githubusercontent.com/camhoc/Madeira/main/news/news-card.png",
+      "imageURL": "https://raw.githubusercontent.com/domainus/Madeira/main/news/news-card.png",
       "url": "https://github.com/camhoc/Madeira/releases/tag/0.2.215-og",
       "appID": "com.willfaust.madeora",
       "notify": true
@@ -446,7 +447,7 @@
       "caption": "New: simpler game page, Game Jolt, graphics presets, new game settings and many fixes. Most is not tested on a device yet: please send a log with Get Help if something breaks.",
       "date": "2026-12-14",
       "tintColor": "#E8772E",
-      "imageURL": "https://raw.githubusercontent.com/camhoc/Madeira/main/news/news-card.png",
+      "imageURL": "https://raw.githubusercontent.com/domainus/Madeira/main/news/news-card.png",
       "url": "https://github.com/camhoc/Madeira/releases/tag/0.2.209-og",
       "appID": "com.willfaust.madeora",
       "notify": true
@@ -457,7 +458,7 @@
       "caption": "New: Select mode in the Library, better Storage screen, Steam Big Picture (off by default), Steam layout import, Get Help improvements, new game settings and many stability fixes. Most is not yet tested with games on a device: please send a log with Get Help if something breaks.",
       "date": "2026-11-29",
       "tintColor": "#E8772E",
-      "imageURL": "https://raw.githubusercontent.com/camhoc/Madeira/main/news/news-card.png",
+      "imageURL": "https://raw.githubusercontent.com/domainus/Madeira/main/news/news-card.png",
       "url": "https://github.com/camhoc/Madeira/releases/tag/0.2.181-og",
       "appID": "com.willfaust.madeora",
       "notify": true
@@ -468,7 +469,7 @@
       "caption": "New: Storage screen, Steam download server choice, version check, store sheet and Remove from Library fixes, controller fixes. Attempts for Baldur's Gate 3, Grounded, Stray, Requiem, Fallout 4, RimWorld and Madeira Dock. Not yet device-tested: please send a log with Get Help if something breaks.",
       "date": "2026-11-26",
       "tintColor": "#E8772E",
-      "imageURL": "https://raw.githubusercontent.com/camhoc/Madeira/main/news/news-card.png",
+      "imageURL": "https://raw.githubusercontent.com/domainus/Madeira/main/news/news-card.png",
       "url": "https://github.com/camhoc/Madeira/releases/tag/0.2.180-og",
       "appID": "com.willfaust.madeora",
       "notify": true
@@ -479,7 +480,7 @@
       "caption": "New: touch stick zones can move the mouse and hold an extra action, latching buttons, button opacity and colour, more gyro buttons. Fixes for taps, controller start-up, Left 4 Dead 2 Workshop add-ons, Madeira Dock launch options and the Visual C++ installer in some Unreal games. Not yet device-tested: please send a log with Get Help if something breaks.",
       "date": "2026-11-24",
       "tintColor": "#E8772E",
-      "imageURL": "https://raw.githubusercontent.com/camhoc/Madeira/main/news/news-card.png",
+      "imageURL": "https://raw.githubusercontent.com/domainus/Madeira/main/news/news-card.png",
       "url": "https://github.com/camhoc/Madeira/releases/tag/0.2.101-og",
       "appID": "com.willfaust.madeora",
       "notify": true
@@ -490,7 +491,7 @@
       "caption": "New: more of Apple's standard look, no double highlight with controllers on iPad, faster DX12 starts (KosmicKrisp shader cache), Steam launch arguments, finger camera follows sensitivity in Relative mode, better tap-to-click. Raft reaches its menu, L4D2 start fix, Batman reaches the title screen. Known: BG3 and BO3 still close early. Please send a log with Get Help if something breaks.",
       "date": "2026-11-24",
       "tintColor": "#E8772E",
-      "imageURL": "https://raw.githubusercontent.com/camhoc/Madeira/main/news/news-card.png",
+      "imageURL": "https://raw.githubusercontent.com/domainus/Madeira/main/news/news-card.png",
       "url": "https://github.com/camhoc/Madeira/releases/tag/0.2.100-og",
       "appID": "com.willfaust.madeora",
       "notify": true
