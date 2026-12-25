@@ -14,6 +14,8 @@
 #import "SwiftItch/itch_7z.h"
 // On-device remote pairing for Built-in StikJIT (build/rppairing-ios, JITPairing.swift).
 #import "MadeiraRPPairing.h"
+// Unifideck-compatible iroh P2P save sync (build/iroh-sync-ios, IrohSync.swift).
+#import "MadeiraIroh.h"
 // madeira-bcd: the bundled prefix template, read by the Dock's Reset (DockReset.swift).
 #include "PrefixExtractor.h"
 #include "CabinetReader.h"

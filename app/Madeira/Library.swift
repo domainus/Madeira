@@ -1998,7 +1998,9 @@ final class LibraryModel: ObservableObject {
         controls.controls = savedControls; controls.visible = savedVisible; controls.sizeScale = savedSize
         GestureZonesModel.shared.selected = nil; GestureZonesModel.shared.zones = savedZones
         if ControlPresetsModel.enabled { controls.layoutID = savedLayout }
+        let finishedEntry = activeEntry
         current = nil; activeEntry = nil; menu = false; sessionMessage = ""
+        if let finishedEntry { Task { @MainActor in IrohSync.shared.sessionEnded(for: finishedEntry) } }
         quitRequestedAt = nil; forceCloseOffered = false; dockGameEnded = false; dockGameEndedAt = nil
         displayMode = .fit
         LogStore.shared.setDisplayActive(true)
@@ -3342,6 +3344,7 @@ struct LibraryGroupedGames<LocalCell: View>: View {
         .onAppear {
             steamGames.refresh()
             if SteamOwnedLibrary.enabled { steam.start(); steam.reconcileSession() }
+            IrohSync.shared.start()
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { steamGames.refresh(); if SteamOwnedLibrary.enabled { steam.reconcileSession() } }
@@ -3647,7 +3650,10 @@ struct LibraryView: View {
             if settingsShow(".NET", "Mono", "Wine Mono", "framework", "download") { WineMonoSettingsSection() }
             if VCRedistModel.enabled, settingsShow("Visual C++", "C++", "runtime", "redist", "vcredist", "download") { VCRedistSettingsSection() }
             if settingsShow("Gecko", "Wine Gecko", "web", "HTML", "Internet Explorer", "download") { WineGeckoSettingsSection() }
-            if settingsShow("saves", "backup", "restore", "save games") { SavesSection() }
+            if settingsShow("saves", "backup", "restore", "save games", "iroh", "p2p", "sync", "unifideck") {
+                IrohSyncSettingsSection()
+                SavesSection()
+            }
             if settingsShow("external", "drive", "USB", "SSD", "storage") { ExternalDrivesSection() }
             if settingsShow("appearance", "liquid metal", "metal", "glass") {
                 Section {
@@ -4652,6 +4658,7 @@ struct LibraryDetail: View {
                 if entry.eaOfferID != nil {
                     EAEntrySection(entry: $entry) { leaving = true; dismiss() }
                 }
+                IrohGameSyncSection(entry: entry)
                 Section {
                     FPSChoice(mode: $entry.fpsMode)
                     Toggle("Performance overlay", isOn: $entry.performance)
