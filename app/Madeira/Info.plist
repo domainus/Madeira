@@ -80,7 +80,7 @@
 		<string>_remotepairing-pairable-host._tcp</string>
 	</array>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Madeira uses the local network to pair with this device for JIT, without a computer, and to download Steam games from a PC on this network.</string>
+	<string>Madeira uses the local network to pair with this device for JIT, download Steam games from a PC on this network, and sync game saves peer-to-peer with Unifideck or other Madeira devices.</string>
 	<key>UTExportedTypeDeclarations</key>
 	<array>
 		<dict>

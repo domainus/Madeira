@@ -2614,9 +2614,21 @@ struct ContentView: View {
     /// (EpicLibrary.launchArguments), for this launch only. An EA game first gets its
     /// licence, the EA app's environment and Madeira's stand-in for the EA app's local
     /// service (EALibrary.prepareLaunch); every other launch starts without that environment.
-    private func startLibraryEntry(_ entry: LibraryEntry, epicReady: Bool = false, eaReady: Bool = false) {
+    private func startLibraryEntry(_ entry: LibraryEntry, epicReady: Bool = false, eaReady: Bool = false, irohReady: Bool = false) {
         guard !EpicCloud.shared.isBusy else {
             library.error = "Wait for Epic Cloud save sync to finish before starting a game."
+            return
+        }
+        guard !IrohSync.shared.isBusy else {
+            library.error = "Wait for peer-to-peer save sync to finish before starting a game."
+            return
+        }
+        if IrohSyncSetting.shared.on, IrohSyncSetting.shared.autoPull, IrohSync.shared.isPaired,
+           entry.desktop != true, !irohReady {
+            Task { @MainActor in
+                await IrohSync.shared.prepareLaunch(for: entry)
+                startLibraryEntry(entry, epicReady: epicReady, eaReady: eaReady, irohReady: true)
+            }
             return
         }
         if entry.eaOfferID == nil { EALibrary.clearEnvironment() }
@@ -2624,7 +2636,7 @@ struct ContentView: View {
             Task { @MainActor in
                 do {
                     try await EALibrary.shared.prepareLaunch(entry)
-                    startLibraryEntry(entry, epicReady: epicReady, eaReady: true)
+                    startLibraryEntry(entry, epicReady: epicReady, eaReady: true, irohReady: irohReady)
                 } catch {
                     LogStore.shared.log("[ea-launch] offer=\(offer) not started: \(error.localizedDescription)", level: .error)
                     library.error = "This EA game could not be prepared: \(error.localizedDescription)"
@@ -2637,7 +2649,7 @@ struct ContentView: View {
                 do {
                     let arguments = try await EpicLibrary.shared.launchArguments(appName: app)
                     LibraryEntry.setTransientArguments(arguments, for: entry.id)
-                    startLibraryEntry(entry, epicReady: true)
+                    startLibraryEntry(entry, epicReady: true, eaReady: eaReady, irohReady: irohReady)
                 } catch {
                     LogStore.shared.log("[epic-launch] app=\(app) not started: no sign-in arguments", level: .error)
                     library.error = "This Epic game could not get its sign-in from Epic: \(error.localizedDescription)"

@@ -46,6 +46,10 @@
 		A1006D01 /* JASTLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2006D01 /* JASTLibrary.swift */; };
 		A1006D02 /* JASTGames.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2006D02 /* JASTGames.swift */; };
 		A1006D03 /* SwiftJAST/JASTAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2006D03 /* JASTAPI.swift */; };
+		A1006E01 /* IrohSavePaths.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2006E01 /* IrohSavePaths.swift */; };
+		A1006E02 /* IrohSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2006E02 /* IrohSync.swift */; };
+		A1006E03 /* IrohSyncViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2006E03 /* IrohSyncViews.swift */; };
+		A1006E04 /* libmadeira_iroh.a in Frameworks */ = {isa = PBXBuildFile; fileRef = A2006E04 /* libmadeira_iroh.a */; };
 		A1000900 /* LiquidMetal.metal in Sources */ = {isa = PBXBuildFile; fileRef = A2000900 /* LiquidMetal.metal */; };
 		A1000910 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A2000910 /* Assets.xcassets */; };
 		A1009C03 /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = A2009C03 /* Localizable.xcstrings */; };
@@ -330,6 +334,11 @@
 		A2006D01 /* JASTLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "JASTLibrary.swift"; sourceTree = "<group>"; };
 		A2006D02 /* JASTGames.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "JASTGames.swift"; sourceTree = "<group>"; };
 		A2006D03 /* JASTAPI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SwiftJAST/JASTAPI.swift"; sourceTree = "<group>"; };
+		A2006E01 /* IrohSavePaths.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "IrohSavePaths.swift"; sourceTree = "<group>"; };
+		A2006E02 /* IrohSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "IrohSync.swift"; sourceTree = "<group>"; };
+		A2006E03 /* IrohSyncViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "IrohSyncViews.swift"; sourceTree = "<group>"; };
+		A2006E04 /* libmadeira_iroh.a */ = {isa = PBXFileReference; lastKnownFileType = archive.ar; path = libmadeira_iroh.a; sourceTree = "<group>"; };
+		A2006E05 /* MadeiraIroh.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = MadeiraIroh.h; sourceTree = "<group>"; };
 		A2000900 /* LiquidMetal.metal */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.metal; path = "LiquidMetal.metal"; sourceTree = "<group>"; };
 		A2000910 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		A2009C03 /* Localizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Localizable.xcstrings; sourceTree = "<group>"; };
@@ -573,6 +582,7 @@
 				A1000092 /* libnettle.a in Frameworks */,
 				A1000093 /* libgmp.a in Frameworks */,
 				B1000041 /* libmadeira_rppairing.a in Frameworks */,
+				A1006E04 /* libmadeira_iroh.a in Frameworks */,
 				A1000300 /* VideoToolbox.framework in Frameworks */,
 				A1000301 /* CoreMedia.framework in Frameworks */,
 				A1000302 /* CoreVideo.framework in Frameworks */,
@@ -661,6 +671,10 @@
 				A2006D01 /* JASTLibrary.swift */,
 				A2006D02 /* JASTGames.swift */,
 				A2006D03 /* JASTAPI.swift */,
+				A2006E01 /* IrohSavePaths.swift */,
+				A2006E02 /* IrohSync.swift */,
+				A2006E03 /* IrohSyncViews.swift */,
+				A2006E05 /* MadeiraIroh.h */,
 				A2000900 /* LiquidMetal.metal */,
 				A2009C03 /* Localizable.xcstrings */,
 				A2000910 /* Assets.xcassets */,
@@ -866,6 +880,7 @@
 				A2000092 /* libnettle.a */,
 				A2000093 /* libgmp.a */,
 				B2000041 /* libmadeira_rppairing.a */,
+				A2006E04 /* libmadeira_iroh.a */,
 				A2000300 /* VideoToolbox.framework */,
 				A2000301 /* CoreMedia.framework */,
 				A2000302 /* CoreVideo.framework */,
@@ -1136,6 +1151,9 @@
 				A1006D01 /* JASTLibrary.swift in Sources */,
 				A1006D02 /* JASTGames.swift in Sources */,
 				A1006D03 /* SwiftJAST/JASTAPI.swift in Sources */,
+				A1006E01 /* IrohSavePaths.swift in Sources */,
+				A1006E02 /* IrohSync.swift in Sources */,
+				A1006E03 /* IrohSyncViews.swift in Sources */,
 				A1000900 /* LiquidMetal.metal in Sources */,
 				A1000902 /* GlassSkin.swift in Sources */,
 				A1000903 /* LiquidMetalSkin.metal in Sources */,

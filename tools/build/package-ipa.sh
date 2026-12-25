@@ -18,6 +18,7 @@ required=(
   "$ROOT/app/Madeira/libwin32u_unix.a"
   "$ROOT/app/Madeira/libdxmt_combined.a"
   "$ROOT/app/Madeira/libmadeira_rppairing.a"
+  "$ROOT/app/Madeira/libmadeira_iroh.a"
 )
 for path in "${required[@]}"; do
   [[ -f "$path" ]] || { echo "ERROR: required build artifact missing: $path" >&2; exit 1; }
