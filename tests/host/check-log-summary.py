@@ -9,13 +9,82 @@ shrunk to 560 MB at launch, v8.dll failed to load once the pool ran out, and
 cs2.exe ended itself with exit code 1 while the Valve logo stayed on screen.
 """
 from pathlib import Path
-import os, shutil, subprocess, sys, tempfile
+import os, re, shutil, subprocess, sys, tempfile
 root = Path(__file__).resolve().parents[2]
 SWIFTC = os.environ.get('SWIFTC') or shutil.which('swiftc') or str(Path.home() / '.local/share/swiftly/bin/swiftc')
 dock = (root / 'app/Madeira/MadeiraDock.swift').read_text()
 report = dock[dock.index('    struct Report {'):dock.index('    @MainActor private static var lastReport =')]
 summary = (root / 'app/Madeira/LogSummary.swift').read_text()
+
+
+def rules_without_marker(source):
+    '''facts(fromFileAt:) gives Reader.feed only the lines that hold one of LogSummary.markers, so a rule must need a
+    text with a marker in it or it never sees its line. Returns the rules that do not.'''
+    listed = source[source.index('static let markers = ['):].split('\n    ]\n', 1)[0]
+    markers = re.findall(r'"([^"]+)"', listed)
+    # Bytes are compared: ASCII only, without the characters that have a second spelling in Unicode.
+    assert markers and all(m.isascii() and not set(m) & set('K;`\\') for m in markers), markers
+    body = source[source.index('mutating func feed(_ raw: String) {\n'):].split('\n        }\n', 1)[0].split('\n', 1)[1]
+    assert 'options:' not in body, 'a rule that ignores case would miss lines the byte search skips'
+    clock = {'let line = raw.hasSuffix("\\r") ? String(raw.dropLast()) : raw', 'let time = LogSummary.timestamp(line)'}
+    missed = []
+    for statement in re.split(r'\n(?= {12}(?!\|\||\}\n|\}$|//)\S)', '\n' + body)[1:]:
+        found = re.match(r' {12}(?:\} else )?if (.*?) \{', statement, re.S)
+        condition = found[1] if found else statement.strip()
+        if condition in clock: continue
+        texts = []
+        def text(match):
+            texts.append(match[1]); return f'<{len(texts) - 1}>'
+        bare = re.sub(r'"((?:[^"\\]|\\.)*)"', text, condition)
+        # One of the comma-separated clauses must need a marker, whichever side of its || holds.
+        if not any(all(any(m in texts[int(i)] for m in markers
+                           for i in re.findall(r'(?<![!\w])line\.(?:contains\(|hasPrefix\(|range\(of: )<(\d+)>', side))
+                       for side in clause.split('||')) for clause in bare.split(',')):
+            missed.append(condition)
+    return missed
+
+
+missed = rules_without_marker(summary)
+if missed: sys.exit('FAIL: add the text these LogSummary rules look for to LogSummary.markers: ' + ' / '.join(missed))
+# The check itself: it notices every marker that goes missing and new rules of any shape.
+for marker in re.findall(r'"[^"]+",', summary[summary.index('static let markers = ['):].split('\n    ]\n', 1)[0]):
+    assert rules_without_marker(summary.replace(marker, '', 1)), marker
+last_rule = '            if let r = line.range(of: "[dock-report] ") {\n'
+for rule in ('if line.contains("[new] ") { facts.sawSession = true }', 'if line.contains("[new] ") || line.contains("[dll-missing]") {\n            }',
+             'if !line.contains("[dll-missing]") { facts.sawSession = true }', 'facts.sawSession = line.contains("[new] ")',
+             'if line.lowercased().contains("[jit-pool] ") { facts.sawSession = true }'):
+    assert summary.count(last_rule) == 1
+    assert len(rules_without_marker(summary.replace(last_rule, '            ' + rule + '\n' + last_rule))) == 1, rule
+# Counts the lines Reader.feed gets.
+feed = 'mutating func feed(_ raw: String) {\n'
+assert summary.count(feed) == 1
+summary = summary.replace(feed, feed + 'linesFed += 1\n')
+
 checks = r'''
+var linesFed = 0
+let dir = URL(fileURLWithPath: CommandLine.arguments[1])
+func shown(_ facts: LogSummary.Facts) -> String {
+    var rest = facts; rest.dock = [:]
+    return "\(rest) \(facts.dock.sorted { $0.key < $1.key })"
+}
+/// Reads `bytes` as a log file, and checks it against every line given to the reader.
+@discardableResult
+func read(_ bytes: Data, ignoring dropped: Data? = nil, _ what: String = "log") -> LogSummary.Facts {
+    let file = dir.appendingPathComponent("read.txt")
+    try! bytes.write(to: file)
+    let fast = LogSummary.facts(fromFileAt: file)!
+    let lines = bytes.split(separator: 0x0A, omittingEmptySubsequences: false).filter { $0 != dropped }
+    let every = LogSummary.facts(lines: lines.map { String(decoding: $0, as: UTF8.self) })
+    if shown(fast) != shown(every) { fatalError("\(what): the file reader and the line reader differ\n\(shown(fast))\n\(shown(every))") }
+    return fast
+}
+var samples: [String] = []
+func read(_ lines: [String]) -> LogSummary.Facts {
+    samples += lines
+    for line in lines { read(Data(line.utf8), line) }
+    return read(Data(lines.joined(separator: "\n").utf8))
+}
+
 let cs2 = #"""
 [22:02:13.263] [INFO] [build] v0.1.3 (4)
 [22:02:40.904] [ERR] ml1036: no hole fits a 896MB pool — SHRINKING to 560MB (the alternative is fatal)
@@ -41,7 +110,7 @@ let cs2 = #"""
 [22:03:10.898] [INFO] [dock-report] probe-result=0
 """#
 assert(LogSummary.mb(UInt64.max) == 17592186044416)
-let f = LogSummary.facts(lines: cs2.split(separator: "\n", omittingEmptySubsequences: false))
+let f = read(cs2.components(separatedBy: "\n"))
 assert(f.sawSession && f.game == "cs2.exe" && f.steamGame == "cs2.exe")
 assert(f.smallPool && f.poolWantedMB == 896 && f.poolMB == 560)
 assert(f.exhausted == 1 && f.exhaustedWant == 0x3060000 && f.poolPeak == 0x17664000 && f.poolTotal == 0x23000000)
@@ -66,7 +135,7 @@ assert(!text.contains("v8.dll -") && !text.contains("winemac"))
 assert(!text.contains("Madeira Dock: "))
 
 // A Windows error code, a Dock refusal, and Force close.
-let crashed = LogSummary.facts(lines: [
+let crashed = read([
     "[WineProc] Target exe: C:\\game\\game.exe",
     "[srv-own] new_thread tid=0020 pid=0010 requester=0000",
     "0020:err:process:NtCreateUserProcess NtCreateUserProcess: image=L\"C:\\\\game\\\\game.exe\" cmdline=L\"\"",
@@ -82,7 +151,7 @@ assert(crashedText.contains("Madeira was force-closed") && crashedText.contains(
 assert(crashedText.contains("Madeira Dock: "))
 
 // A game folder with spaces that hands over to Steam: the program is the game, not "C:\Program".
-let spaced = LogSummary.facts(lines: [
+let spaced = read([
     "[WineProc] Target exe: C:\\Program Files (x86)\\Steam\\steamapps\\common\\Fallout New Vegas\\FalloutNV.exe (bundle=aarch64-windows)",
     "[srv-own] new_thread tid=0020 pid=0010 requester=0000",
     "[srv-own] new_thread tid=0030 pid=0028 requester=0020",
@@ -94,7 +163,7 @@ assert(LogSummary.text(spaced, source: "test").contains("The game started Steam 
 assert(!text.contains("started Steam and closed itself"))
 
 // A game's crash address, Wine's fixme notes left out, and Madeira closing after iPadOS refused a program's code.
-let faulted = LogSummary.facts(lines: [
+let faulted = read([
     "[srv-own] new_thread tid=0020 pid=0010 requester=0000",
     "0020:err:process:NtCreateUserProcess NtCreateUserProcess: image=L\"C:\\\\Games\\\\FalloutNV.exe\" cmdline=L\"\"",
     "[srv-own] new_thread tid=0108 pid=0028 requester=0020",
@@ -116,13 +185,13 @@ assert(!faultedText.contains("Unhandled exception") && !faultedText.contains("fi
 assert(!text.contains("Madeira closed:") && !text.contains("crashed:"))
 
 // Fatal startup failures can occur before Wine logs its target or starts a process.
-let poolFailed = LogSummary.facts(lines: [
+let poolFailed = read([
     "[12:00:00.000] [ERR] JIT pool allocation FAILED — not starting Wine.",
 ])
 let poolFailedText = LogSummary.text(poolFailed, source: "test")
 assert(poolFailed.sawSession && poolFailedText.contains("The JIT pool could not be allocated, so Wine was not started."))
 assert(!poolFailedText.contains("Problems found: none"))
-let windowFailed = LogSummary.facts(lines: [
+let windowFailed = read([
     "[wow-window] session armed: a 32-bit process is expected",
     "[wow-window] main-process reserve FAILED 0xc0000017 — a 32-bit main image cannot run without a guest window; terminating this process",
 ])
@@ -134,11 +203,11 @@ for refusal in [
     "[wow-window] refused: map too small (6405 MB free VA; a window needs 4096 MB plus MADEIRA_WOW_MIN_FREE_GB=8 left over)",
     "[wow-window] refused: map too small for another window (1 of at most 1 held; MADEIRA_WOW_SMALL_VA_SLOTS)",
 ] {
-    let refused = LogSummary.facts(lines: [refusal])
+    let refused = read([refusal])
     assert(refused.sawSession && LogSummary.text(refused, source: "test").contains("could not reserve its 4 GB guest-memory window"))
 }
 // A rejected candidate slot is normal when a later slot works.
-let healthyWindow = LogSummary.facts(lines: [
+let healthyWindow = read([
     "[WineProc] Target exe: C:\\Games\\game.exe",
     "[wow-window] B=0x7100000000 REJECTED: the 4GB range is not free",
     "[wow-window] B=0x7200000000: reserved exactly 4GB; guard BORROWED from the inaccessible neighbour",
@@ -149,7 +218,6 @@ assert(healthyWindowText.contains("Problems found: none") && !healthyWindowText.
 assert(!text.contains("could not be allocated") && !text.contains("could not reserve"))
 
 // A launch with no session leaves the last summary alone; a file is read across 1 MB chunks.
-let dir = URL(fileURLWithPath: CommandLine.arguments[1])
 let empty = dir.appendingPathComponent("empty.txt"), logFile = dir.appendingPathComponent("madeira-log.txt")
 try! "[10:00:00.000] [INFO] [build] v0.1.3 (4)\n".write(to: empty, atomically: true, encoding: .utf8)
 assert(!LogSummary.write(from: empty, source: "test"))
@@ -161,7 +229,9 @@ let startupWritten = try! String(contentsOf: dir.appendingPathComponent(LogSumma
 assert(startupWritten.contains("The JIT pool could not be allocated, so Wine was not started."))
 let padding = String(repeating: "[xp] filler line that is not a marker\n", count: 40000)
 try! (padding + cs2 + "\n").write(to: logFile, atomically: true, encoding: .utf8)
+linesFed = 0
 assert(LogSummary.facts(fromFileAt: logFile)!.processes.first?.exitCode == 1)
+assert(linesFed < 30, "\(linesFed) of 40,000 lines became Strings")
 assert(LogSummary.write(from: logFile, source: "madeira-log.txt (this session)"))
 let written = try! String(contentsOf: dir.appendingPathComponent(LogSummary.fileName), encoding: .utf8)
 assert(written.hasPrefix("=== Madeira session summary ===") && written.contains("v8.dll could not be loaded"))
@@ -173,6 +243,31 @@ try! "[10:00:00.000] [INFO] [build] v0.1.3 (5)\n".write(to: logFile, atomically:
 assert(!LogSummary.write(from: logFile, source: "madeira-log.txt (no game)"))
 assert((try! String(contentsOf: kept, encoding: .utf8)).contains("v8.dll"))
 assert(LogSummary.write(from: kept, source: "kept") && FileManager.default.fileExists(atPath: kept.path))
+
+// Every marker has a sample line above or here, and each went through the file reader on its own.
+let ended = read(["[11:59:59.000] [INFO] Running full Wine sequence", "[12:00:00.000] [ERR] [exit-report] status=0xc0000005", "[12:00:00.100] SMALL JIT POOL", "0100:err:seh: Unhandled exception code 1"])
+assert(ended.exitReport == "0xc0000005" && ended.smallPool && ended.unhandled.count == 1)
+for marker in LogSummary.markers where !samples.contains(where: { $0.contains(marker) }) { fatalError("no sample for \(marker)") }
+
+// The shapes a log file can have.
+let log = Data(cs2.utf8), newline = Data("\n".utf8)
+read(Data(), "empty")
+assert(LogSummary.facts(fromFileAt: dir.appendingPathComponent("none.txt")) == nil)
+read(Data(cs2.replacingOccurrences(of: "\n", with: "\r\n").utf8), "CRLF")
+for size in stride(from: 0, to: log.count, by: 61) { read(log.prefix(size), "cut at \(size)") }   // also a log still being written
+for at in stride(from: 5, to: log.count, by: 173) {
+    var broken = log; broken.replaceSubrange(at..<(at + 1), with: [0xFF, 0x00, 0xC3])
+    read(broken, "invalid UTF-8 at \(at)")
+}
+for clock in ["[11:22:33]", "[11:22:33]\r", "[11:22:33]x", "[1] not a time", "[11:22:33.4] [xp]", "[\u{661}\u{661}:\u{662}\u{662}:\u{663}\u{663}.\u{664}] [xp]"] {
+    read(Data(clock.utf8) + newline + log + newline + Data(clock.utf8) + newline + Data("[2] x\n[frontend] graceful close requested".utf8), clock)
+}
+// A 1 MB read that ends anywhere in the log, and a line too long to keep.
+let filler = Data((String(repeating: "x", count: (1 << 16) - 1) + "\n").utf8)
+let megabyte = (0..<16).reduce(into: Data()) { bytes, _ in bytes.append(filler) }
+for cut in stride(from: 1, to: log.count, by: 331) { read(megabyte.dropFirst(cut) + log + newline + log, "read ends at \(cut)") }
+let long = Data(("[jit-pool] EXHAUSTED " + String(repeating: "x", count: 3 << 20)).utf8)
+read(log + newline + long + newline + log, ignoring: long, "a 3 MB line")
 print("PASS: log summary finds fatal startup failures, the small JIT pool, the pool running out, out-of-memory and wrong-architecture DLLs, exit codes per program, Quit and Force close, and Madeira Dock's result")
 '''
 if not Path(SWIFTC).exists():
