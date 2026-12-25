@@ -254,7 +254,8 @@ enum JASTFormat {
         return results
     }
 
-    /// Picks the primary Windows game download from a translation's entries.
+    /// Picks the primary Windows game download from a translation's entries,
+    /// preferring full builds over demos/extras and higher version numbers.
     static func chooseDownload(_ entries: [JASTDownloadEntry]) -> JASTDownloadEntry? {
         let games = entries.filter { $0.kind == .game }
         guard !games.isEmpty else { return nil }
@@ -265,7 +266,11 @@ enum JASTFormat {
             let prefersArchive = (lower.contains("zip") || lower.contains("7z") || lower.contains("installer") || lower.contains("windows")) ? 1 : 0
             return (notDemo, notExtra, prefersArchive)
         }
-        return games.max { score($0) < score($1) }
+        return games.max { a, b in
+            let sa = score(a), sb = score(b)
+            if sa != sb { return sa < sb }
+            return a.version.localizedStandardCompare(b.version) == .orderedAscending
+        }
     }
 
     /// Parses POST /shop/account/user-games/generate-link response.
@@ -468,7 +473,8 @@ actor JASTAPI {
         if !query.isEmpty { components.queryItems = query }
         var request = URLRequest(url: components.url!, timeoutInterval: 30)
         request.httpMethod = method
-        request.setValue("Bearer \(current.token)", forHTTPHeaderField: "Authorization")
+        let bearerToken = current.token.removingPercentEncoding ?? current.token
+        request.setValue("Bearer \(bearerToken)", forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue("Madeira", forHTTPHeaderField: "User-Agent")
         if let body {

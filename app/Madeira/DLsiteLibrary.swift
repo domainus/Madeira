@@ -268,12 +268,19 @@ final class DLsiteTransfer: NSObject, URLSessionDownloadDelegate, URLSessionTask
             moveError = DLsiteAPIError.http(status)
             return
         }
-        resolvedFilename = DLsiteFormat.suggestedFilename(
+        let candidateName = DLsiteFormat.suggestedFilename(
             contentDisposition: http?.value(forHTTPHeaderField: "Content-Disposition"),
             responseURL: http?.url,
             fallbackWorkID: workID
         )
         do {
+            try DLsiteFormat.validateDownloadedFile(
+                at: location,
+                filename: candidateName,
+                responseURL: http?.url,
+                contentType: http?.value(forHTTPHeaderField: "Content-Type")
+            )
+            resolvedFilename = candidateName
             try? FileManager.default.removeItem(at: destination)
             try FileManager.default.moveItem(at: location, to: destination)
             if let size = (try? FileManager.default.attributesOfItem(atPath: destination.path)[.size] as? UInt64) {

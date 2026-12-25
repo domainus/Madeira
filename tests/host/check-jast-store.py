@@ -206,6 +206,12 @@ struct Checks {
         require(entries.map(\.gameLinkID) == [1002, 1003, 2001, 3001], "game-translations filters to Windows entries across game/patch/extra")
         require(JASTFormat.chooseDownload(entries)?.gameLinkID == 1003, "chooseDownload selects full Windows game over demo, patch and extra")
 
+        let versioned = [
+            JASTDownloadEntry(gameID: 79, gameLinkID: 4001, label: "Game Windows ZIP", version: "1.2", kind: .game, platforms: ["Windows"]),
+            JASTDownloadEntry(gameID: 79, gameLinkID: 4002, label: "Game Windows ZIP", version: "1.10", kind: .game, platforms: ["Windows"]),
+        ]
+        require(JASTFormat.chooseDownload(versioned)?.gameLinkID == 4002, "chooseDownload prefers newer natural version 1.10 over 1.2")
+
         // Generate-link URL parsing
         let dlURL = try JASTFormat.parseGenerateLinkResponse(Data(#"{"url":"https://downloads.jaststore.com/signed/sg.zip?sig=abc"}"#.utf8))
         require(dlURL.host == "downloads.jaststore.com" && dlURL.lastPathComponent == "sg.zip", "generate-link parses signed https URL")

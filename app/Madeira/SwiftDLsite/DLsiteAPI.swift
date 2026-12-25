@@ -14,6 +14,8 @@ import Security
 enum DLsiteAPIError: LocalizedError {
     case signedOut
     case sessionExpired
+    case regionRestricted
+    case htmlDownloadResponse
     case http(Int)
     case invalid(String)
     case noDownload
@@ -23,6 +25,8 @@ enum DLsiteAPIError: LocalizedError {
         switch self {
         case .signedOut: return "Sign in to DLsite in Settings › DLsite."
         case .sessionExpired: return "Your DLsite session expired. Sign in to DLsite again in Settings › DLsite."
+        case .regionRestricted: return "DLsite restricted access to this work from your region."
+        case .htmlDownloadResponse: return "DLsite returned a web page instead of the game download. Check your sign-in and regional access on DLsite."
         case .http(let code): return "DLsite answered with an error (HTTP \(code)). Try again later."
         case .invalid(let what): return "DLsite sent something Madeira could not read (\(what))."
         case .noDownload: return "This work has no Windows download available on DLsite."
@@ -35,6 +39,8 @@ enum DLsiteAPIError: LocalizedError {
         switch self {
         case .signedOut: return "signed-out"
         case .sessionExpired: return "session-expired"
+        case .regionRestricted: return "region-restricted"
+        case .htmlDownloadResponse: return "html-download-response"
         case .http(let code): return "http-\(code)"
         case .invalid(let what): return "invalid-" + what
         case .noDownload: return "no-download"
@@ -550,6 +556,30 @@ enum DLsiteFormat {
             return name
         }
         return "\(fallbackWorkID).zip"
+    }
+
+    /// Rejects DLsite regional access notices and HTTP 200 HTML error pages before staging an install.
+    static func validateDownloadedFile(at url: URL, filename: String, responseURL: URL?, contentType: String?) throws {
+        let lowerName = filename.lowercased()
+        let lowerPath = responseURL?.path.lowercased() ?? ""
+        if lowerName == "restricted-access-notice" || lowerPath.contains("restricted-access-notice") {
+            throw DLsiteAPIError.regionRestricted
+        }
+        if let contentType, contentType.lowercased().contains("text/html") {
+            throw DLsiteAPIError.htmlDownloadResponse
+        }
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return }
+        defer { try? handle.close() }
+        let sample = (try? handle.read(upToCount: 1024)) ?? Data()
+        var slice = sample[...]
+        if slice.starts(with: [0xEF, 0xBB, 0xBF]) { slice = slice.dropFirst(3) }
+        while let first = slice.first, first == 0x20 || first == 0x09 || first == 0x0A || first == 0x0D {
+            slice = slice.dropFirst()
+        }
+        let prefix = String(decoding: slice.prefix(64), as: UTF8.self).lowercased()
+        if prefix.hasPrefix("<!doctype html") || prefix.hasPrefix("<html") {
+            throw DLsiteAPIError.htmlDownloadResponse
+        }
     }
 }
 

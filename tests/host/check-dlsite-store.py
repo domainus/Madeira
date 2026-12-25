@@ -286,6 +286,37 @@ struct Checks {
         require(FileManager.default.fileExists(atPath: splitOut.appendingPathComponent("ゲーム/Game.exe").path),
                 "multi-part .001/.002 archive joins and unpacks cleanly")
 
+        // Regional access notice and HTTP 200 HTML rejection
+        let noticeFile = work.appendingPathComponent("notice.html")
+        try Data("<!DOCTYPE html><html><title>Notice | DLsite</title></html>".utf8).write(to: noticeFile)
+        var gotRegion = false
+        do {
+            try DLsiteFormat.validateDownloadedFile(
+                at: noticeFile,
+                filename: "restricted-access-notice",
+                responseURL: URL(string: "https://www.dlsite.com/home/restricted-access-notice"),
+                contentType: "text/html"
+            )
+        } catch DLsiteAPIError.regionRestricted { gotRegion = true }
+        require(gotRegion, "restricted-access-notice rejected as regionRestricted")
+        var gotHtml = false
+        do {
+            try DLsiteFormat.validateDownloadedFile(
+                at: noticeFile,
+                filename: "RJ123456.zip",
+                responseURL: URL(string: "https://www.dlsite.com/home/download"),
+                contentType: "application/octet-stream"
+            )
+        } catch DLsiteAPIError.htmlDownloadResponse { gotHtml = true }
+        require(gotHtml, "HTML body masquerading as zip rejected as htmlDownloadResponse")
+        try DLsiteFormat.validateDownloadedFile(
+            at: work.appendingPathComponent("sjis.zip"),
+            filename: "RJ123456.zip",
+            responseURL: URL(string: "https://dl.dlsite.com/RJ123456.zip"),
+            contentType: "application/zip"
+        )
+        require(true, "real zip passes download validation")
+
         if failures > 0 { print("FAILURES: \(failures)"); exit(1) }
         print("PASS: all DLsite Swift checks")
     }
