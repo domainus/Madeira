@@ -9,9 +9,15 @@ native Direct3D 9 frontend in `libdxmt_combined.a`),
 patch that is already applied, and `apply.sh --revert` takes them out. The
 `dxmt` submodule pin does not change.
 
+`build/madeira-d3d12/build-pe.sh` compiles DXMT's BC decoder into
+`madeira_d3d12.dll` but does not call `apply.sh`: `build/windows-runtime/build.sh`
+has already applied the patches when it runs it. Run `apply.sh` first when you
+run `build-pe.sh` on its own.
+
 | Patch | What it fixes |
 |---|---|
 | `0001-d3d9-index-range-per-draw.patch` | A 32-bit Direct3D 9 indexed draw copies only the index bytes it reads, instead of the whole index buffer before every draw after a lock (Call of Duty: Black Ops drew at 2 to 20 FPS). `env.MADEIRA_D3D9_INDEX_RANGE = 0` goes back to the whole copy. Checked by `tests/host/check-d3d9-index-range.py` |
+| `0002-bcn-neon-decode.patch` | A GPU that cannot sample BC textures (iPhones before the A17 Pro, and iPads without the feature, such as the A16 one) gets them decoded on the CPU by the thread that uploads them, one bit and one texel at a time. ARM64 and ARM64EC builds now decode a block at a time in NEON, to the same bytes. The i386 DLLs keep the scalar decoder. Checked by `tests/host/check-bcn-neon.py` |
 
 A patch must apply on the current `dxmt` pin. When the pin moves, rebase the
 patches onto it (or drop a patch the new pin already covers).
