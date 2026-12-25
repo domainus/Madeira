@@ -519,6 +519,14 @@ struct SteamGamesSection: View {
         if EALibrary.enabled && EALibrary.shared.signedIn {
             await EALibrary.shared.refreshLibrary(interactive: true)
         }
+        // The DLsite section refreshes with the same pull (DLsiteGames.swift).
+        if DLsiteLibrary.enabled && DLsiteLibrary.shared.signedIn {
+            await DLsiteLibrary.shared.refreshLibrary(interactive: true)
+        }
+        // The JAST USA section refreshes with the same pull (JASTGames.swift).
+        if JASTLibrary.enabled && JASTLibrary.shared.signedIn {
+            await JASTLibrary.shared.refreshLibrary(interactive: true)
+        }
     }
 
     /// Sort by data from the Steam games' library entries.
