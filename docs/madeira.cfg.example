@@ -30,6 +30,11 @@ env.FEX_EXTENDEDVOLATILEMETADATA = oo2core_5_win64.dll:bink2w64.dll
 # ml1231: the 64-bit (ARM64EC) FEX module uses LRCPC2 when the device reports it and runs
 # without AFP (no FPCR write per x64->native call). For an A/B, one or both of:
 # env.FEX_HOSTFEATURES = enableafp,disablelrcpc2
+# Keep the emulator's translated code on disk and reuse it on the next launch (off by default,
+# up to 256 MB in the prefix's AppData\Local\fex-emu\blockcache; safe to delete).
+#   1 = reuse blocks whose guest code is unchanged; 2 = translate everything and only compare.
+# madeira-log.txt reports it as "[block-cache] loaded N blocks in X ms, translated M in Y ms".
+# env.FEX_BLOCKCACHE = 1
 
 # ml1127: virtual desktop size for the "Wine Virtual Desktop" button (WxH). ml1157: the
 # developer interface's Resolution menu writes this line; unset, the desktop takes this

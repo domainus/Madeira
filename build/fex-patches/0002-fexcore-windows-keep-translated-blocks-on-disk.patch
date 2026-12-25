@@ -1,0 +1,1664 @@
+FEXCore/Windows: keep translated blocks on disk between launches (option BlockCache)
+
+FEX translates a game's code again on every launch. With FEX_BLOCKCACHE=1
+(off by default) CompileBlock first looks for the block in a file that an
+earlier launch wrote, <LOCALAPPDATA>\fex-emu\blockcache\<image>-<key>.fexblk.
+
+A saved block is used only if all of this holds:
+- The key matches: build id of the module, every FEX option, host CPU
+  features, constant CPUID results, runtime switches the emitter reads, the
+  image's id and its volatile metadata.
+- Every guest byte the decoder looked at is the same in memory now. The code
+  is not writable and its pages are not hot SMC pages.
+- The checksum of the saved block matches after it was copied out of the file.
+It is then installed like a new translation: same code buffer, same
+invalidation tracking, same block linking. Everything else is translated.
+
+Not cached: writable code, images that also hold ARM code (ARM64EC, CHPE),
+blocks with full SMC checks, blocks that jump to an absolute constant.
+Off as a whole with single stepping, block tracing, JIT naming, full SMC
+checks or upstream's own code cache.
+
+FEX_BLOCKCACHE=2 translates everything, compares it with the file and logs
+differences. Both modes log "[block-cache] loaded ... translated ... ms"
+at most once a second. The first process to open a file writes it, others
+read it. Files stop at 64 MB, the folder at 256 MB (oldest deleted first).
+
+Not upstream's EnableCodeCachingWIP: that one needs an offline compiler
+process, maps code from a file and has no loader for the Windows modules.
+
+diff --git a/FEXCore/Source/CMakeLists.txt b/FEXCore/Source/CMakeLists.txt
+index 40b9214447cc6a72b2b9ff3d676c895c29e21b73..5b00e3d1645f5c5578e83abfb7aa7d6124a56ee3 100644
+--- a/FEXCore/Source/CMakeLists.txt
++++ b/FEXCore/Source/CMakeLists.txt
+@@ -18,6 +18,7 @@ set(SRCS
+   Common/JitSymbols.cpp
+   Interface/Context/Context.cpp
+   Interface/Core/LookupCache.cpp
++  Interface/Core/BlockCache.cpp
+   Interface/Core/CodeCache.cpp
+   Interface/Core/Core.cpp
+   Interface/Core/CPUBackend.cpp
+diff --git a/FEXCore/Source/Interface/Config/Config.json.in b/FEXCore/Source/Interface/Config/Config.json.in
+index d1fb9c5f2a9921609c0004c218be9e65086a5728..08719f8edd57501c0a0c28072214ed60da038fe6 100644
+--- a/FEXCore/Source/Interface/Config/Config.json.in
++++ b/FEXCore/Source/Interface/Config/Config.json.in
+@@ -37,6 +37,16 @@
+           "Enable expensive validation when loading code caches"
+         ]
+       },
++      "BlockCache": {
++        "Type": "uint8",
++        "Default": "0",
++        "Desc": [
++          "MADEIRA: keep translated code on disk and reuse it on the next launch (Windows modules)",
++          "\t0: Off (default)",
++          "\t1: Reuse blocks whose guest code is unchanged",
++          "\t2: Check only. Translate everything, compare it with the cache and log differences"
++        ]
++      },
+       "HostFeatures": {
+         "Type": "strenum",
+         "_comment_ml538": [
+diff --git a/FEXCore/Source/Interface/Context/Context.h b/FEXCore/Source/Interface/Context/Context.h
+index 3b3c7ac7878754b6fc3f9dea8dd6e1d323f26a21..ed44d708e0557c03b5768ebc1c72e5cbd0b6ab6d 100644
+--- a/FEXCore/Source/Interface/Context/Context.h
++++ b/FEXCore/Source/Interface/Context/Context.h
+@@ -364,6 +364,7 @@ public:
+     FEX_CONFIG_OPT(SmallTSCScale, SMALLTSCSCALE);
+     FEX_CONFIG_OPT(StrictInProcessSplitLocks, STRICTINPROCESSSPLITLOCKS);
+     FEX_CONFIG_OPT(MonoHacks, MONOHACKS);
++    FEX_CONFIG_OPT(BlockCache, BLOCKCACHE);
+   } Config;
+ 
+   // Host address of guest address 0, see Config.GuestBase. A constant 0 when the build has no
+@@ -426,6 +427,22 @@ public:
+   [[nodiscard]]
+   CompileCodeResult CompileCode(FEXCore::Core::InternalThreadState* Thread, uint64_t GuestRIP, uint64_t MaxInst = 0);
+   uintptr_t CompileBlock(FEXCore::Core::CpuStateFrame* Frame, uint64_t GuestRIP, uint64_t MaxInst = 0);
++
++  // MADEIRA: persistent translated code, see FEXCore/Core/BlockCache.h. Implemented in BlockCache.cpp.
++  enum : uint8_t { BLOCKCACHE_OFF, BLOCKCACHE_ON, BLOCKCACHE_VERIFY };
++  std::optional<BlockCache::Key> GetBlockCacheKey(std::span<const uint8_t> BuildId) override;
++  // Returns 0 if the block must be translated. The caller holds CodeInvalidationMutex for both of these.
++  uintptr_t LoadCachedBlock(FEXCore::Core::InternalThreadState* Thread, uint64_t GuestRIP);
++  void RecordBlock(FEXCore::Core::InternalThreadState* Thread, uint64_t GuestRIP, const CPU::CPUBackend::CompiledCode& Code,
++                   std::span<const CPU::Relocation> Relocations);
++  // Writes new blocks to disk about once a second. The caller holds no lock.
++  void SaveBlockCaches();
++
++  struct {
++    std::atomic<uint64_t> Loaded, Refused, Translated, Verified, Mismatched;
++    std::atomic<uint64_t> LoadCycles, TranslateCycles;
++  } BlockCacheStats {};
++
+   uintptr_t CompileSingleStep(FEXCore::Core::CpuStateFrame* Frame, uint64_t GuestRIP);
+ 
+   FEXCore::JITSymbols Symbols;
+@@ -490,6 +507,18 @@ private:
+    */
+   void InitializeCompiler(FEXCore::Core::InternalThreadState* Thread);
+ 
++  // State a cached block depends on that can change while the process runs
++  uint32_t BlockCacheVariant() const;
++  bool IsBlockCacheable(FEXCore::Core::InternalThreadState* Thread, uint64_t GuestRIP) const;
++  bool MatchesGuestCode(FEXCore::Core::InternalThreadState* Thread, const BlockCache::Block& Block, uint64_t ImageBase, uint64_t ImageSize);
++  void VerifyCachedBlock(FEXCore::Core::InternalThreadState* Thread, const BlockCache& Cache, uint32_t RVA, const BlockCache::Block& Fresh,
++                         uint64_t ImageBase);
++
++  std::mutex UnsavedBlockCachesMutex; // Only ever tried, as the locks in BlockCache
++  fextl::vector<BlockCache*> UnsavedBlockCaches;
++  std::atomic<uint64_t> LastBlockCacheSave {};
++  std::atomic<uint64_t> LastBlockCacheReport {};
++
+   bool SupportsHardwareTSO = false;
+   bool AtomicTSOEmulationEnabled = true;
+   bool VectorAtomicTSOEmulationEnabled = false;
+diff --git a/FEXCore/Source/Interface/Core/ArchHelpers/Arm64Emitter.cpp b/FEXCore/Source/Interface/Core/ArchHelpers/Arm64Emitter.cpp
+index 0cf5d2c6573b106b55b2172653b4fb15092a8a68..f4a9743652045705f748d3886a8cea2401d68410 100644
+--- a/FEXCore/Source/Interface/Core/ArchHelpers/Arm64Emitter.cpp
++++ b/FEXCore/Source/Interface/Core/ArchHelpers/Arm64Emitter.cpp
+@@ -472,6 +472,12 @@ void Arm64Emitter::LoadGuestBaseReg() {
+     return;
+   }
+ 
++  if (EnableBlockCache) {
++    // The next launch has its window elsewhere: keep the address out of the code.
++    ldr(REG_GUEST_BASE, STATE.R(), offsetof(FEXCore::Core::CpuStateFrame, Pointers.GuestBase));
++    return;
++  }
++
+   LoadConstant(ARMEmitter::Size::i64Bit, REG_GUEST_BASE.R(), GuestBase);
+ }
+ #endif
+@@ -498,7 +504,7 @@ void Arm64Emitter::LoadConstant(ARMEmitter::Size s, ARMEmitter::Register Reg, ui
+     NOPPad = false;
+   } else if (Pad == PadType::AUTOPAD) {
+     // Force NOP padding to ensure relocated constants always have enough encoding space available
+-    NOPPad = EnableCodeCaching;
++    NOPPad = EnableCodeCaching || EnableBlockCache;
+   }
+ 
+   bool Is64Bit = s == ARMEmitter::Size::i64Bit;
+diff --git a/FEXCore/Source/Interface/Core/ArchHelpers/Arm64Emitter.h b/FEXCore/Source/Interface/Core/ArchHelpers/Arm64Emitter.h
+index 44e397956567cdc960a58bbfe7f9c0164ca38d98..f5273e2688a1264dce9683fb5a395fd8fcb8c81e 100644
+--- a/FEXCore/Source/Interface/Core/ArchHelpers/Arm64Emitter.h
++++ b/FEXCore/Source/Interface/Core/ArchHelpers/Arm64Emitter.h
+@@ -409,6 +409,7 @@ protected:
+ #endif
+ 
+   FEX_CONFIG_OPT(EnableCodeCaching, ENABLECODECACHINGWIP);
++  FEX_CONFIG_OPT(EnableBlockCache, BLOCKCACHE);
+ };
+ 
+ } // namespace FEXCore::CPU
+diff --git a/FEXCore/Source/Interface/Core/BlockCache.cpp b/FEXCore/Source/Interface/Core/BlockCache.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..6ac6745e1d2dab8bb204748ba136e5a1ad72cf16
+--- /dev/null
++++ b/FEXCore/Source/Interface/Core/BlockCache.cpp
+@@ -0,0 +1,603 @@
++// SPDX-License-Identifier: MIT
++// MADEIRA: see FEXCore/Core/BlockCache.h. The first half is the file format, the second half is how
++// ContextImpl::CompileBlock takes blocks from it and adds blocks to it.
++#include "Interface/Context/Context.h"
++#include "Interface/Core/ArchHelpers/Arm64Emitter.h"
++#include "Interface/Core/CPUBackend.h"
++#include "Interface/Core/Frontend.h"
++#include "Interface/Core/JIT/DebugData.h"
++#include "Interface/Core/JIT/Relocations.h"
++#include "Interface/Core/LookupCache.h"
++
++#include <FEXCore/Core/BlockCache.h>
++#include <FEXCore/HLE/SyscallHandler.h>
++#include <FEXCore/Utils/LogManager.h>
++#include <FEXCore/Utils/MathUtils.h>
++#include <FEXCore/Utils/SHMStats.h>
++
++#include <algorithm>
++#include <bit>
++#include <cstdlib>
++#include <cstring>
++#include <git_version.h>
++#include <optional>
++#include <string_view>
++#include <xxhash.h>
++
++namespace FEXCore {
++namespace {
++  constexpr std::array<char, 8> FILE_MAGIC = {'F', 'E', 'X', 'B', 'L', 'K', '0', '1'};
++  constexpr uint32_t CHUNK_MAGIC = 0x4B4C4243; // "CBLK"
++  constexpr size_t PAYLOAD_ALIGNMENT = 8;
++  constexpr size_t MAX_UNSAVED_SIZE = 8 * 1024 * 1024; // In case the thread that saves never returns
++
++  struct FileHeader {
++    std::array<char, 8> Magic;
++    BlockCache::Key Key;
++  };
++
++  struct ChunkHeader {
++    uint32_t Magic;
++    uint32_t NumEntries;
++    uint64_t PayloadSize;
++    uint64_t Checksum; // Of the file's key, the fields above and the index entries
++  };
++
++  struct PayloadHeader {
++    uint32_t CodeSize; // Padded with zeroes to PAYLOAD_ALIGNMENT
++    uint32_t NumRelocs;
++    uint32_t NumEntryPoints;
++    uint32_t NumRanges;
++    uint32_t NumPages;
++    uint32_t Pad;
++  };
++
++  // Covers the key so that chunks left over from another key are never accepted
++  uint64_t ChunkChecksum(const BlockCache::Key& FileKey, const ChunkHeader& Header, std::span<const BlockCache::IndexEntry> Index) {
++    const uint64_t Seed = XXH3_64bits_withSeed(&Header, offsetof(ChunkHeader, Checksum), XXH3_64bits(&FileKey, sizeof(FileKey)));
++    return XXH3_64bits_withSeed(Index.data(), Index.size_bytes(), Seed);
++  }
++
++  template<typename T>
++  void Append(fextl::vector<std::byte>& Out, std::span<const T> Data) {
++    const auto Bytes = std::as_bytes(Data);
++    Out.insert(Out.end(), Bytes.begin(), Bytes.end());
++  }
++} // namespace
++
++BlockCache::BlockCache(fextl::unique_ptr<BlockCacheStorage> Storage_, const Key& FileKey_)
++  : Storage {std::move(Storage_)}
++  , FileKey {FileKey_} {
++  FileSize = ReadIndex(Storage->Contents());
++
++  const size_t NumBuckets = std::bit_ceil(std::max<size_t>(Entries.size(), 2));
++  BucketShift = 32 - std::countr_zero(NumBuckets);
++  Buckets.resize(NumBuckets, NO_ENTRY);
++  for (uint32_t i = 0; i < Entries.size(); ++i) {
++    auto& Head = Buckets[Bucket(Entries[i].Index.RVA)];
++    Entries[i].Next = std::exchange(Head, i);
++  }
++
++  if (Storage->IsWritable() && FileSize < MAX_FILE_SIZE) {
++    if (FileSize == 0) {
++      const FileHeader Header {.Magic = FILE_MAGIC, .Key = FileKey};
++      FileSize = sizeof(Header);
++      CanRecord = Storage->Write(0, std::as_bytes(std::span {&Header, 1}));
++    } else {
++      CanRecord = true;
++    }
++  }
++}
++
++uint64_t BlockCache::ReadIndex(std::span<const std::byte> File) {
++  FileHeader Header;
++  if (File.size() < sizeof(Header)) {
++    return 0;
++  }
++  memcpy(&Header, File.data(), sizeof(Header));
++  if (Header.Magic != FILE_MAGIC || Header.Key != FileKey) {
++    return 0;
++  }
++
++  uint64_t Offset = sizeof(Header);
++  fextl::vector<IndexEntry> Index;
++  while (File.size() - Offset >= sizeof(ChunkHeader)) {
++    ChunkHeader Chunk;
++    memcpy(&Chunk, &File[Offset], sizeof(Chunk));
++    const uint64_t Remaining = File.size() - Offset - sizeof(Chunk);
++    const uint64_t IndexSize = uint64_t {Chunk.NumEntries} * sizeof(IndexEntry);
++    if (Chunk.Magic != CHUNK_MAGIC || Chunk.NumEntries == 0 || IndexSize > Remaining || Chunk.PayloadSize > Remaining - IndexSize) {
++      break;
++    }
++
++    Index.resize(Chunk.NumEntries);
++    memcpy(Index.data(), &File[Offset + sizeof(Chunk)], IndexSize);
++    if (ChunkChecksum(FileKey, Chunk, Index) != Chunk.Checksum) {
++      break;
++    }
++
++    const uint64_t PayloadOffset = Offset + sizeof(Chunk) + IndexSize;
++    for (const auto& E : Index) {
++      if (E.Size < sizeof(PayloadHeader) || uint64_t {E.Offset} + E.Size > Chunk.PayloadSize) {
++        return Offset;
++      }
++      Entries.push_back({.Index = E, .FileOffset = PayloadOffset + E.Offset, .Next = NO_ENTRY});
++    }
++    Offset = PayloadOffset + Chunk.PayloadSize;
++  }
++  return Offset;
++}
++
++bool BlockCache::Load(const Entry& E, fextl::vector<uint64_t>& Buffer, Block& Result) const {
++  Buffer.resize(AlignUp(E.Index.Size, sizeof(uint64_t)) / sizeof(uint64_t));
++  auto* Data = reinterpret_cast<uint8_t*>(Buffer.data());
++  memcpy(Data, &Storage->Contents()[E.FileOffset], E.Index.Size);
++  if (XXH3_64bits(Data, E.Index.Size) != E.Index.Checksum) {
++    return false;
++  }
++
++  PayloadHeader Header;
++  memcpy(&Header, Data, sizeof(Header));
++  const uint64_t ExpectedSize = sizeof(Header) + AlignUp(uint64_t {Header.CodeSize}, PAYLOAD_ALIGNMENT) + uint64_t {Header.NumRelocs} * sizeof(Reloc) +
++                                uint64_t {Header.NumEntryPoints} * sizeof(EntryPoint) + uint64_t {Header.NumRanges} * sizeof(GuestRange) +
++                                uint64_t {Header.NumPages} * sizeof(uint32_t);
++  if (ExpectedSize != E.Index.Size || Header.CodeSize % 4 || Header.CodeSize <= sizeof(CPU::CPUBackend::JITCodeHeader)) {
++    return false;
++  }
++
++  auto Take = [Cursor = Data + sizeof(Header)]<typename T>(std::span<T>& Out, uint32_t Count) mutable {
++    Out = {reinterpret_cast<T*>(Cursor), Count};
++    Cursor += Out.size_bytes();
++  };
++  Result.GuestHash = E.Index.GuestHash;
++  Take(Result.Code, AlignUp(Header.CodeSize, PAYLOAD_ALIGNMENT));
++  Result.Code = Result.Code.first(Header.CodeSize);
++  Take(Result.Relocs, Header.NumRelocs);
++  Take(Result.EntryPoints, Header.NumEntryPoints);
++  Take(Result.Ranges, Header.NumRanges);
++  Take(Result.Pages, Header.NumPages);
++
++  const auto InCode = [&](uint32_t Offset, uint32_t Size) {
++    return Offset % 4 == 0 && Offset <= Header.CodeSize && Size <= Header.CodeSize - Offset;
++  };
++  return std::ranges::all_of(Result.Relocs,
++                             [&](const Reloc& R) {
++                               return R.Type <= RelocType::GuestRIPMove && R.Register < 31 &&
++                                      InCode(R.Offset, R.Type == RelocType::GuestRIPMove ? 16 : 8);
++                             }) &&
++         std::ranges::all_of(Result.EntryPoints, [&](const EntryPoint& P) {
++           return P.HostOffset >= sizeof(CPU::CPUBackend::JITCodeHeader) && InCode(P.HostOffset, 4);
++         });
++}
++
++uint64_t BlockCache::Identity(const IndexEntry& E) {
++  return XXH3_64bits(&E, offsetof(IndexEntry, Checksum));
++}
++
++void BlockCache::Record(uint32_t RVA, uint32_t Variant, const Block& NewBlock) {
++  if (!CanRecord.load(std::memory_order_relaxed)) {
++    return;
++  }
++  for (auto* E = Find(RVA, Variant); E; E = FindNext(E)) {
++    if (E->Index.GuestHash == NewBlock.GuestHash) {
++      return;
++    }
++  }
++
++  std::unique_lock Lock {RecordMutex, std::try_to_lock};
++  if (!Lock || NewPayload.size() > MAX_UNSAVED_SIZE) {
++    return;
++  }
++
++  IndexEntry E {
++    .RVA = RVA,
++    .Variant = Variant,
++    .GuestHash = NewBlock.GuestHash,
++    .Offset = static_cast<uint32_t>(NewPayload.size()),
++  };
++  if (!Recorded.insert(Identity(E)).second) {
++    return;
++  }
++
++  const PayloadHeader Header {
++    .CodeSize = static_cast<uint32_t>(NewBlock.Code.size()),
++    .NumRelocs = static_cast<uint32_t>(NewBlock.Relocs.size()),
++    .NumEntryPoints = static_cast<uint32_t>(NewBlock.EntryPoints.size()),
++    .NumRanges = static_cast<uint32_t>(NewBlock.Ranges.size()),
++    .NumPages = static_cast<uint32_t>(NewBlock.Pages.size()),
++  };
++  Append(NewPayload, std::span {&Header, 1});
++  Append(NewPayload, std::span<const uint8_t> {NewBlock.Code});
++  NewPayload.resize(AlignUp(NewPayload.size(), PAYLOAD_ALIGNMENT));
++  Append(NewPayload, NewBlock.Relocs);
++  Append(NewPayload, NewBlock.EntryPoints);
++  Append(NewPayload, NewBlock.Ranges);
++  Append(NewPayload, NewBlock.Pages);
++  E.Size = NewPayload.size() - E.Offset;
++  E.Checksum = XXH3_64bits(&NewPayload[E.Offset], E.Size);
++  NewPayload.resize(AlignUp(NewPayload.size(), PAYLOAD_ALIGNMENT));
++  NewIndex.push_back(E);
++  Unsaved.store(NewPayload.size() + NewIndex.size() * sizeof(IndexEntry), std::memory_order_relaxed);
++}
++
++void BlockCache::Save() {
++  std::unique_lock SaveLock {SaveMutex, std::try_to_lock};
++  if (!SaveLock) {
++    return;
++  }
++  fextl::vector<IndexEntry> Index;
++  fextl::vector<std::byte> Payload;
++  {
++    std::unique_lock Lock {RecordMutex, std::try_to_lock};
++    if (!Lock) {
++      return;
++    }
++    Index.swap(NewIndex);
++    Payload.swap(NewPayload);
++    Unsaved.store(0, std::memory_order_relaxed);
++  }
++  if (Index.empty()) {
++    return;
++  }
++
++  ChunkHeader Header {
++    .Magic = CHUNK_MAGIC,
++    .NumEntries = static_cast<uint32_t>(Index.size()),
++    .PayloadSize = Payload.size(),
++  };
++  Header.Checksum = ChunkChecksum(FileKey, Header, Index);
++
++  fextl::vector<std::byte> Chunk;
++  Chunk.reserve(sizeof(Header) + Index.size() * sizeof(IndexEntry) + Payload.size());
++  Append(Chunk, std::span<const ChunkHeader> {&Header, 1});
++  Append(Chunk, std::span<const IndexEntry> {Index});
++  Append(Chunk, std::span<const std::byte> {Payload});
++
++  // A failed write (disk full) leaves a torn chunk that the next launch overwrites.
++  if (FileSize + Chunk.size() > MAX_FILE_SIZE || !Storage->Write(FileSize, Chunk)) {
++    CanRecord = false;
++    return;
++  }
++  FileSize += Chunk.size();
++}
++
++} // namespace FEXCore
++
++namespace FEXCore::Context {
++namespace {
++  uint64_t HashGuestRanges(uint64_t HostBase, std::span<const BlockCache::GuestRange> Ranges) {
++    uint64_t Hash = 0;
++    for (const auto& Range : Ranges) {
++      Hash = XXH3_64bits_withSeed(reinterpret_cast<const void*>(HostBase + Range.RVA), Range.Size, Hash);
++    }
++    return Hash;
++  }
++
++  // Not in the key: this cache's own option, the names of the running program (programs share DLLs) and the address of the
++  // 32-bit guest window, which differs between launches and which code reads from the thread's state (LoadGuestBaseReg).
++  constexpr bool IsKeyOption(std::string_view Name) {
++    return Name != "BLOCKCACHE" && Name != "APP_FILENAME" && Name != "APP_CONFIG_NAME" && Name != "GUEST32BASE";
++  }
++
++  bool IsEnvironmentFlagSet(const char* Name) {
++    const char* Value = getenv(Name);
++    return Value && *Value && *Value != '0';
++  }
++} // namespace
++
++std::optional<BlockCache::Key> ContextImpl::GetBlockCacheKey(std::span<const uint8_t> BuildId) {
++  // These make translated code depend on things that a cached block doesn't describe.
++  if (!Config.BlockCache || BuildId.empty() || Config.SMCChecks == FEXCore::Config::CONFIG_SMC_FULL || CodeCache.EnableCodeCaching ||
++      Config.SingleStepConfig || Config.GdbServer || Config.GDBSymbols || Config.BlockJITNaming || Config.LibraryJITNaming || BLOCK_DEBUGGING ||
++      IsEnvironmentFlagSet("MADEIRA_BLOCK_RING")) {
++    return std::nullopt;
++  }
++#if defined(FEX_IOS_HOST) && defined(ARCHITECTURE_arm64ec)
++  if (FEXCore::Core::IosGuestBranchTraceEnabled) {
++    return std::nullopt;
++  }
++#endif
++
++  auto* State = XXH3_createState();
++  XXH3_128bits_reset(State);
++  auto Add = [State](const auto& Value) {
++    static_assert(std::is_arithmetic_v<std::decay_t<decltype(Value)>> || std::is_enum_v<std::decay_t<decltype(Value)>>);
++    XXH3_128bits_update(State, &Value, sizeof(Value));
++  };
++  auto AddBytes = [&](const void* Data, size_t Size) {
++    Add(Size);
++    XXH3_128bits_update(State, Data, Size);
++  };
++
++  // Which FEX made the code
++  AddBytes(BuildId.data(), BuildId.size());
++  AddBytes(GIT_HASH.data(), GIT_HASH.size());
++
++  // Every option, because an option that doesn't change the code costs one retranslation and a missed one runs wrong code.
++#define OPT_BASE(type, group, enum, json, default)       \
++  if constexpr (IsKeyOption(#enum)) {                    \
++    Add(FEXCore::Config::Get_##enum()());                \
++  }
++#define OPT_STR(group, enum, json, default)              \
++  if constexpr (IsKeyOption(#enum)) {                    \
++    const auto Option = FEXCore::Config::Get_##enum();   \
++    AddBytes(Option().data(), Option().size());          \
++  }
++#define OPT_STRARRAY(group, enum, json, default)                                         \
++  for (auto Option = FEXCore::Config::Get_##enum(); const auto& Value : Option.All()) {  \
++    AddBytes(Value.data(), Value.size());                                                \
++  }
++#include <FEXCore/Config/ConfigValues.inl>
++
++  // Host CPU, as the emitter sees it and as the guest sees it (constant CPUID results are folded into the code)
++  static_assert(offsetof(FEXCore::HostFeatures, CPUMIDRs) == 48, "Add new host features to this list");
++  [&](const auto&... Feature) { (Add(Feature), ...); }(
++    HostFeatures.DCacheLineSize, HostFeatures.ICacheLineSize, HostFeatures.SupportsCacheMaintenanceOps, HostFeatures.SupportsAES,
++    HostFeatures.SupportsCRC, HostFeatures.SupportsCLZERO, HostFeatures.SupportsAtomics, HostFeatures.SupportsRCPC,
++    HostFeatures.SupportsTSOImm9, HostFeatures.SupportsRAND, HostFeatures.SupportsAVX, HostFeatures.SupportsSVE128,
++    HostFeatures.SupportsSVE256, HostFeatures.SupportsSHA, HostFeatures.SupportsPMULL_128Bit, HostFeatures.SupportsCSSC,
++    HostFeatures.SupportsFCMA, HostFeatures.SupportsFlagM, HostFeatures.SupportsFlagM2, HostFeatures.SupportsRPRES,
++    HostFeatures.SupportsPreserveAllABI, HostFeatures.SupportsAES256, HostFeatures.SupportsSVEBitPerm,
++    HostFeatures.SupportsCPUIndexInTPIDRRO, HostFeatures.SupportsFRINTTS, HostFeatures.SupportsECV, HostFeatures.SupportsWFXT,
++    HostFeatures.Supports3DNow, HostFeatures.SupportsSSE4a, HostFeatures.SupportsMOPS, HostFeatures.PreferZVAForVZero,
++    HostFeatures.SupportsAFP, HostFeatures.SupportsFloatExceptions, HostFeatures.HostType, HostFeatures.IsInstCountCI);
++  AddBytes(HostFeatures.CPUMIDRs.data(), HostFeatures.CPUMIDRs.size() * sizeof(uint32_t));
++  for (uint32_t Base : {0U, 0x4000'0000U, 0x8000'0000U}) {
++    for (uint32_t Function = Base; Function < Base + 0x30; ++Function) {
++      if (CPUID.DoesFunctionReportConstantData(Function).SupportsConstantFunction == CPUIDEmu::SupportsConstant::CONSTANT) {
++        const auto Result = CPUID.RunFunction(Function, 0);
++        Add(Result.eax);
++        Add(Result.ebx);
++        Add(Result.ecx);
++        Add(Result.edx);
++      }
++    }
++  }
++  const auto XCR0 = CPUID.RunXCRFunction(0);
++  Add(XCR0.eax);
++  Add(XCR0.edx);
++
++  // State that is set outside of the options
++  Add(Config.TSCScale);
++  Add(GetGuestBase() != 0);
++  Add(Config.NeedsPendingInterruptFaultCheck);
++  Add(AtomicTSOEmulationEnabled);
++  Add(VectorAtomicTSOEmulationEnabled);
++  Add(MemcpyAtomicTSOEmulationEnabled);
++  Add(ExitOnHLT);
++#if defined(FEX_IOS_HOST) && defined(ARCHITECTURE_arm64ec)
++  Add(CPU::IosTebTsdOffset);
++  Add(CPU::IosEcReturnWithRet);
++  Add(CPU::IosCallRetStackElided);
++#endif
++  Add(IsEnvironmentFlagSet("MADEIRA_NO_DFE"));
++
++  const auto Hash = XXH3_128bits_digest(State);
++  XXH3_freeState(State);
++  return BlockCache::Key {Hash.low64, Hash.high64};
++}
++
++bool ContextImpl::IsBlockCacheable(FEXCore::Core::InternalThreadState* Thread, uint64_t GuestRIP) const {
++  return !HasCustomIRHandlers.load(std::memory_order_relaxed) && !Thread->CurrentFrame->State.flags[X86State::RFLAG_TF_RAW_LOC] &&
++         !(AreMonoHacksActive() && MonoBackpatcherBlock.load(std::memory_order_relaxed) == GuestRIP);
++}
++
++uint32_t ContextImpl::BlockCacheVariant() const {
++  // Mono hacks change how some instructions are translated, and start when a Mono DLL is loaded.
++  return AreMonoHacksActive();
++}
++
++bool ContextImpl::MatchesGuestCode(FEXCore::Core::InternalThreadState* Thread, const BlockCache::Block& Block, uint64_t ImageBase, uint64_t ImageSize) {
++  const auto InImage = [ImageSize](uint64_t RVA, uint64_t Size) {
++    return RVA < ImageSize && Size <= ImageSize - RVA;
++  };
++
++  HLE::ExecutableRangeInfo Executable {};
++  for (const auto& Range : Block.Ranges) {
++    if (!InImage(Range.RVA, Range.Size)) {
++      return false;
++    }
++    for (uint64_t Address = ImageBase + Range.RVA, End = Address + Range.Size; Address < End; Address = Executable.Base + Executable.Size) {
++      if (Address - Executable.Base >= Executable.Size) {
++        Executable = SyscallHandler->QueryGuestExecutableRange(Thread, Address);
++        // Writable code changes without notice (packers, code generators): leave it to the translator.
++        if (Address - Executable.Base >= Executable.Size || Executable.Writable) {
++          return false;
++        }
++      }
++    }
++  }
++
++  return std::ranges::all_of(Block.Pages, [&](uint32_t Page) { return Page < ImageSize && !SyscallHandler->IsHotSMCCodePage(ImageBase + Page); }) &&
++         std::ranges::all_of(Block.Relocs, [&](const auto& Reloc) { return Reloc.RVA < ImageSize; }) &&
++         std::ranges::all_of(Block.EntryPoints, [&](const auto& Entry) { return Entry.RVA < ImageSize; }) &&
++         HashGuestRanges(GetGuestBase() + ImageBase, Block.Ranges) == Block.GuestHash;
++}
++
++uintptr_t ContextImpl::LoadCachedBlock(FEXCore::Core::InternalThreadState* Thread, uint64_t GuestRIP) {
++  if (Config.BlockCache != BLOCKCACHE_ON || !IsBlockCacheable(Thread, GuestRIP)) {
++    return 0;
++  }
++  const auto Section = SyscallHandler->LookupExecutableFileSection(Thread, GuestRIP);
++  if (!Section || !Section->FileInfo.BlockCache) {
++    return 0;
++  }
++
++  const uint64_t Begin = SHMStats::GetCycleCounter();
++  const auto& Cache = *Section->FileInfo.BlockCache;
++  const uint64_t ImageBase = Section->FileStartVA;
++  for (auto* E = Cache.Find(GuestRIP - ImageBase, BlockCacheVariant()); E; E = Cache.FindNext(E)) {
++    fextl::vector<uint64_t> Buffer;
++    BlockCache::Block Block;
++    if (!Cache.Load(*E, Buffer, Block) || !MatchesGuestCode(Thread, Block, ImageBase, Section->EndVA - ImageBase)) {
++      BlockCacheStats.Refused.fetch_add(1, std::memory_order_relaxed);
++      continue;
++    }
++
++    CPU::CPUBackend::CompiledCode Code {.BlockBegin = Block.Code.data(), .Size = Block.Code.size()};
++    fextl::set<uint64_t> EntryPoints;
++    for (const auto& EntryPoint : Block.EntryPoints) {
++      EntryPoints.insert(ImageBase + EntryPoint.RVA);
++      Code.EntryPoints.emplace(ImageBase + EntryPoint.RVA, Code.BlockBegin + EntryPoint.HostOffset);
++    }
++    Thread->CPUBackend->RelocateCode(Block.Code, Block.Relocs, ImageBase);
++    Code = Thread->CPUBackend->InstallCode(std::move(Code));
++
++    // From here on as in CompileBlock
++    fextl::vector<uint64_t> CodePages;
++    CodePages.reserve(Block.Pages.size());
++    for (const uint32_t Page : Block.Pages) {
++      CodePages.push_back(ImageBase + Page);
++      if (Thread->LookupCache->AddBlockExecutableRange(Thread, EntryPoints, CodePages.back(), FEXCore::Utils::FEX_PAGE_SIZE)) {
++        SyscallHandler->MarkGuestExecutableRange(Thread, CodePages.back(), FEXCore::Utils::FEX_PAGE_SIZE);
++      }
++    }
++    for (auto [GuestAddr, HostAddr] : Code.EntryPoints) {
++      Thread->LookupCache->AddBlockMapping(Thread, GuestAddr, CodePages, HostAddr);
++    }
++
++    BlockCacheStats.Loaded.fetch_add(1, std::memory_order_relaxed);
++    BlockCacheStats.LoadCycles.fetch_add(SHMStats::GetCycleCounter() - Begin, std::memory_order_relaxed);
++    return reinterpret_cast<uintptr_t>(Code.EntryPoints[GuestRIP]);
++  }
++  return 0;
++}
++
++void ContextImpl::RecordBlock(FEXCore::Core::InternalThreadState* Thread, uint64_t GuestRIP, const CPU::CPUBackend::CompiledCode& Code,
++                              std::span<const CPU::Relocation> Relocations) {
++  const auto Section = SyscallHandler->LookupExecutableFileSection(Thread, GuestRIP);
++  if (!Section || !Section->FileInfo.BlockCache || !IsBlockCacheable(Thread, GuestRIP)) {
++    return;
++  }
++  auto& Cache = *Section->FileInfo.BlockCache;
++  const uint64_t ImageBase = Section->FileStartVA;
++  const auto* Decoded = Thread->FrontendDecoder->GetDecodedBlockInfo();
++
++  if (Code.HasAbsoluteExit || std::ranges::any_of(Decoded->Blocks, [](const auto& Block) {
++        return Block.BlockStatus != Frontend::Decoder::DecodedBlockStatus::SUCCESS || Block.ForceFullSMCDetection;
++      })) {
++    return;
++  }
++
++  fextl::vector<BlockCache::GuestRange> Ranges;
++  auto ReadRanges = Decoded->ReadRanges;
++  std::ranges::sort(ReadRanges);
++  for (const auto& [Address, Size] : ReadRanges) {
++    const uint64_t RVA = Address - ImageBase;
++    if (RVA > UINT32_MAX || Size > UINT32_MAX) {
++      return;
++    }
++    if (!Ranges.empty() && RVA <= uint64_t {Ranges.back().RVA} + Ranges.back().Size) {
++      Ranges.back().Size = std::max<uint64_t>(Ranges.back().Size, RVA + Size - Ranges.back().RVA);
++    } else {
++      Ranges.push_back({static_cast<uint32_t>(RVA), static_cast<uint32_t>(Size)});
++    }
++  }
++
++  fextl::vector<BlockCache::Reloc> Relocs;
++  Relocs.reserve(Relocations.size());
++  for (const auto& Relocation : Relocations) {
++    BlockCache::Reloc Reloc {.Offset = static_cast<uint32_t>(Relocation.Header.Offset - Code.BufferOffset)};
++    switch (Relocation.Header.Type) {
++    case CPU::RelocationTypes::RELOC_NAMED_SYMBOL_LITERAL: Reloc.Type = BlockCache::RelocType::ExitLinker; break;
++    case CPU::RelocationTypes::RELOC_GUEST_RIP_LITERAL: Reloc.Type = BlockCache::RelocType::GuestRIPLiteral; break;
++    case CPU::RelocationTypes::RELOC_GUEST_RIP_MOVE:
++      Reloc.Type = BlockCache::RelocType::GuestRIPMove;
++      Reloc.Register = Relocation.GuestRIP.RegisterIndex;
++      break;
++    default: return;
++    }
++    if (Reloc.Type != BlockCache::RelocType::ExitLinker) {
++      const uint64_t RVA = Relocation.GuestRIP.GuestRIP - ImageBase;
++      if (RVA > UINT32_MAX) {
++        return;
++      }
++      Reloc.RVA = RVA;
++    }
++    Relocs.push_back(Reloc);
++  }
++
++  fextl::vector<BlockCache::EntryPoint> EntryPoints;
++  for (auto [GuestAddr, HostAddr] : Code.EntryPoints) {
++    EntryPoints.push_back({static_cast<uint32_t>(GuestAddr - ImageBase), static_cast<uint32_t>(HostAddr - Code.BlockBegin)});
++  }
++  fextl::vector<uint32_t> Pages;
++  for (const uint64_t Page : Decoded->CodePages) {
++    Pages.push_back(Page - ImageBase);
++  }
++
++  const BlockCache::Block Block {
++    .GuestHash = HashGuestRanges(GetGuestBase() + ImageBase, Ranges),
++    .Code = {Code.BlockBegin, Code.Size},
++    .Relocs = Relocs,
++    .EntryPoints = EntryPoints,
++    .Ranges = Ranges,
++    .Pages = Pages,
++  };
++  if (!MatchesGuestCode(Thread, Block, ImageBase, Section->EndVA - ImageBase)) {
++    return;
++  }
++
++  if (Config.BlockCache == BLOCKCACHE_VERIFY) {
++    VerifyCachedBlock(Thread, Cache, GuestRIP - ImageBase, Block, ImageBase);
++  }
++  Cache.Record(GuestRIP - ImageBase, BlockCacheVariant(), Block);
++  if (Cache.UnsavedSize()) {
++    std::unique_lock Lock {UnsavedBlockCachesMutex, std::try_to_lock};
++    if (Lock && std::ranges::find(UnsavedBlockCaches, &Cache) == UnsavedBlockCaches.end()) {
++      UnsavedBlockCaches.push_back(&Cache);
++    }
++  }
++}
++
++void ContextImpl::VerifyCachedBlock(FEXCore::Core::InternalThreadState* Thread, const BlockCache& Cache, uint32_t RVA, const BlockCache::Block& Fresh,
++                                    uint64_t ImageBase) {
++  for (auto* E = Cache.Find(RVA, BlockCacheVariant()); E; E = Cache.FindNext(E)) {
++    fextl::vector<uint64_t> Buffer;
++    BlockCache::Block Block;
++    if (E->Index.GuestHash != Fresh.GuestHash || !Cache.Load(*E, Buffer, Block)) {
++      continue;
++    }
++    Thread->CPUBackend->RelocateCode(Block.Code, Block.Relocs, ImageBase);
++    if (std::ranges::equal(Block.Code, Fresh.Code)) {
++      BlockCacheStats.Verified.fetch_add(1, std::memory_order_relaxed);
++    } else if (BlockCacheStats.Mismatched.fetch_add(1, std::memory_order_relaxed) < 32) {
++      LogMan::Msg::EFmt("[block-cache] MISMATCH image={:#x} rva={:#x} cached size={:#x} fresh size={:#x}", ImageBase, RVA, Block.Code.size(),
++                        Fresh.Code.size());
++    }
++  }
++}
++
++void ContextImpl::SaveBlockCaches() {
++  // Often enough that little is lost when iOS kills the app, seldom enough that writes stay rare
++  const uint64_t Now = SHMStats::GetCycleCounter();
++  uint64_t Last = LastBlockCacheSave.load(std::memory_order_relaxed);
++  const uint64_t Frequency = GetCycleCounterFrequency();
++  if (Now - Last < Frequency || !LastBlockCacheSave.compare_exchange_strong(Last, Now, std::memory_order_relaxed)) {
++    return;
++  }
++
++  fextl::vector<BlockCache*> Caches;
++  {
++    std::unique_lock Lock {UnsavedBlockCachesMutex, std::try_to_lock};
++    if (!Lock) {
++      return;
++    }
++    Caches.swap(UnsavedBlockCaches);
++  }
++  for (auto* Cache : Caches) {
++    Cache->Save();
++  }
++
++  const auto Get = [](const auto& Stat) {
++    return Stat.load(std::memory_order_relaxed);
++  };
++  const auto& Stats = BlockCacheStats;
++  const uint64_t Total = Get(Stats.Loaded) + Get(Stats.Translated);
++  if (LastBlockCacheReport.exchange(Total, std::memory_order_relaxed) != Total) {
++    LogMan::Msg::EFmt("[block-cache] loaded {} blocks in {} ms, translated {} in {} ms, refused {}, verified {}, mismatched {}",
++                      Get(Stats.Loaded), Get(Stats.LoadCycles) * 1000 / Frequency, Get(Stats.Translated),
++                      Get(Stats.TranslateCycles) * 1000 / Frequency, Get(Stats.Refused), Get(Stats.Verified), Get(Stats.Mismatched));
++  }
++}
++} // namespace FEXCore::Context
+diff --git a/FEXCore/Source/Interface/Core/CPUBackend.h b/FEXCore/Source/Interface/Core/CPUBackend.h
+index 9a7ecbec899671c7f17c1e2beeb8f15e0d6d2f0a..b8a2d6f4116ed83849f21062df671abf4139526b 100644
+--- a/FEXCore/Source/Interface/Core/CPUBackend.h
++++ b/FEXCore/Source/Interface/Core/CPUBackend.h
+@@ -8,6 +8,7 @@ $end_info$
+ 
+ #pragma once
+ 
++#include <FEXCore/Core/BlockCache.h>
+ #include <FEXCore/Utils/CompilerDefs.h>
+ #include <FEXCore/Utils/SignalScopeGuards.h>
+ #include <FEXCore/fextl/memory.h>
+@@ -126,6 +127,10 @@ namespace CPU {
+       fextl::map<uint64_t, uint8_t*> EntryPoints;
+       // The total size of the codeblock from [BlockBegin, BlockBegin+Size).
+       size_t Size;
++      // Offset of BlockBegin in the code buffer. Relocation offsets count from the start of the code buffer.
++      size_t BufferOffset {};
++      // Set if the block exits to a constant address that isn't relative to its own address. Its relocations don't tell.
++      bool HasAbsoluteExit {};
+     };
+ 
+     // Header that can live at the start of a JIT block.
+@@ -185,6 +190,13 @@ namespace CPU {
+     virtual CompiledCode CompileCode(uint64_t Entry, uint64_t Size, bool SingleInst, const FEXCore::IR::IRListView* IR,
+                                      FEXCore::Core::DebugData* DebugData, bool CheckTF) = 0;
+ 
++    // MADEIRA: the two steps that turn a block from the BlockCache into a compiled one.
++    // Points a copy of the block's code at the addresses of this process.
++    virtual void RelocateCode(std::span<uint8_t> Code, std::span<const BlockCache::Reloc> Relocs, uint64_t ImageBase) = 0;
++    // Copies the block to the code buffer, as CompileCode does with a new one. Code describes the copy, the result the installed block.
++    [[nodiscard]]
++    virtual CompiledCode InstallCode(CompiledCode Code) = 0;
++
+     virtual fextl::vector<FEXCore::CPU::Relocation> TakeRelocations(uint64_t GuestBaseAddress) = 0;
+ 
+     virtual void ClearCache() {}
+diff --git a/FEXCore/Source/Interface/Core/Core.cpp b/FEXCore/Source/Interface/Core/Core.cpp
+index 8884ec06289e358d089264f84ab78d6fd721b761..8efe18c5108acfa94ced906dfc7cf26f2249e83e 100644
+--- a/FEXCore/Source/Interface/Core/Core.cpp
++++ b/FEXCore/Source/Interface/Core/Core.cpp
+@@ -2154,6 +2154,16 @@ uintptr_t ContextImpl::CompileBlock(FEXCore::Core::CpuStateFrame* Frame, uint64_
+ 
+   static_cast<ContextImpl*>(Thread->CTX)->SyscallHandler->PreCompile();
+ 
++  // MADEIRA: writes new BlockCache data once the locks taken below are released
++  struct SaveOnReturn {
++    ContextImpl* CTX;
++    ~SaveOnReturn() {
++      if (CTX) {
++        CTX->SaveBlockCaches();
++      }
++    }
++  } SaveOnReturn {};
++
+ #ifdef FEX_IOS_HOST
+   /* iOS-Madeira ml455 (#74 delivery-under-locks): if an interrupted frame on
+    * THIS thread already holds emission locks, this call can only be guest SEH
+@@ -2192,6 +2202,22 @@ uintptr_t ContextImpl::CompileBlock(FEXCore::Core::CpuStateFrame* Frame, uint64_
+   }
+ #endif
+ 
++  // MADEIRA: a block saved by an earlier launch. Not for the unpublished blocks above, which must not take more locks.
++#ifdef FEX_IOS_HOST
++  const bool UseBlockCache = Config.BlockCache && !MaxInst && !IosUnpublished;
++#else
++  const bool UseBlockCache = Config.BlockCache && !MaxInst;
++#endif
++  if (UseBlockCache) {
++    SaveOnReturn.CTX = this;
++    if (auto HostCode = LoadCachedBlock(Thread, GuestRIP)) {
++#if defined(FEX_IOS_HOST) && defined(_WIN32)
++      IosMaybeSweepCodeBuffers(Thread); // As after a compile, below
++#endif
++      return HostCode;
++    }
++  }
++
+   // iOS-Madeira: cache miss reached — count as true compile.
+   __sync_add_and_fetch(&g_cb_real_compiles, 1);
+ 
+@@ -2205,7 +2231,12 @@ uintptr_t ContextImpl::CompileBlock(FEXCore::Core::CpuStateFrame* Frame, uint64_
+     FEXCore::Utils::WritePriorityMutex::IosAdjustUnpublishedCompileDepth(1);
+   }
+ #endif
++  const uint64_t TranslateBegin = UseBlockCache ? SHMStats::GetCycleCounter() : 0;
+   auto [CompiledCode, DebugData, StartAddr, Length, NeedsAddGuestCodeRanges] = CompileCode(Thread, GuestRIP, MaxInst);
++  if (UseBlockCache) {
++    BlockCacheStats.Translated.fetch_add(1, std::memory_order_relaxed);
++    BlockCacheStats.TranslateCycles.fetch_add(SHMStats::GetCycleCounter() - TranslateBegin, std::memory_order_relaxed);
++  }
+ #ifdef FEX_IOS_HOST
+   if (IosUnpublished) {
+     FEXCore::Utils::WritePriorityMutex::IosAdjustUnpublishedCompileDepth(-1);
+@@ -2275,6 +2306,11 @@ uintptr_t ContextImpl::CompileBlock(FEXCore::Core::CpuStateFrame* Frame, uint64_
+     }
+   }
+ 
++  // Before other threads can link the block, which modifies its code
++  if (UseBlockCache && NeedsAddGuestCodeRanges) {
++    RecordBlock(Thread, GuestRIP, CompiledCode, *DebugData->Relocations);
++  }
++
+   // Clear any relocations that might have been generated
+   if (!CodeCache.IsGeneratingCache) {
+     Thread->CPUBackend->ClearRelocations();
+diff --git a/FEXCore/Source/Interface/Core/Frontend.cpp b/FEXCore/Source/Interface/Core/Frontend.cpp
+index cc7ef7be307b8571781b7bacd4e1de8114dc1130..f6eaad018f917855900bac73ed7344b09c16719b 100644
+--- a/FEXCore/Source/Interface/Core/Frontend.cpp
++++ b/FEXCore/Source/Interface/Core/Frontend.cpp
+@@ -1484,6 +1484,7 @@ void Decoder::DecodeInstructionsAtEntry(FEXCore::Core::InternalThreadState* Thre
+   FEXCORE_PROFILE_SCOPED("DecodeInstructions");
+   BlockInfo.TotalInstructionCount = 0;
+   BlockInfo.Blocks.clear();
++  BlockInfo.ReadRanges.clear();
+   VisitedBlocks.clear();
+   // Reset internal state management
+   DecodedSize = 0;
+@@ -1672,6 +1673,9 @@ void Decoder::DecodeInstructionsAtEntry(FEXCore::Core::InternalThreadState* Thre
+       InstStream += DecodeInst->InstSize;
+     }
+ 
++    // The last instruction hasn't been added to PCOffset. No size: the check for two null bytes ended the block.
++    BlockInfo.ReadRanges.emplace_back(RIPToDecode, PCOffset + (InstructionSize ? InstructionSize : 2));
++
+     // NOTE: BlockIt is only valid here in the EraseBlock case
+     if (EraseBlock) {
+       BlockInfo.Blocks.erase(BlockIt);
+diff --git a/FEXCore/Source/Interface/Core/Frontend.h b/FEXCore/Source/Interface/Core/Frontend.h
+index 7655c8110b7141ccff4eeffd3094f4c3d5fd291c..61aa2c14427858d0fada1db0255e83be09c9bc98 100644
+--- a/FEXCore/Source/Interface/Core/Frontend.h
++++ b/FEXCore/Source/Interface/Core/Frontend.h
+@@ -52,6 +52,9 @@ public:
+     fextl::vector<DecodedBlocks> Blocks;
+     fextl::set<uint64_t> EntryPoints;
+     fextl::set<uint64_t> CodePages; // Start addresses of all pages touching the block
++    // MADEIRA: {start, size} of all guest code that was looked at, for the BlockCache. More than Blocks: code that was left out
++    // (invalid instructions, zeroes) decided what the block looks like too.
++    fextl::vector<std::pair<uint64_t, uint64_t>> ReadRanges;
+   };
+ 
+   Decoder(FEXCore::Core::InternalThreadState* Thread);
+diff --git a/FEXCore/Source/Interface/Core/JIT/Arm64Relocations.cpp b/FEXCore/Source/Interface/Core/JIT/Arm64Relocations.cpp
+index 50b8628e2bd16d6d369d59a99ed71ccf2ba70133..b43de8ebcbf1dcbe84dd075229842afd9631252e 100644
+--- a/FEXCore/Source/Interface/Core/JIT/Arm64Relocations.cpp
++++ b/FEXCore/Source/Interface/Core/JIT/Arm64Relocations.cpp
+@@ -102,6 +102,26 @@ void Arm64JITCore::InsertGuestRIPMove(ARMEmitter::Register Reg, uint64_t Constan
+   Relocations.emplace_back(MoveABI);
+ }
+ 
++void Arm64JITCore::RelocateCode(std::span<uint8_t> Code, std::span<const BlockCache::Reloc> Relocs, uint64_t ImageBase) {
++  SetBuffer(Code.data(), Code.size());
++#if defined(__APPLE__) || defined(FEX_IOS_HOST)
++  // Heap memory, as the temporary buffer in CompileCode
++  SetWriteOffset(0);
++#endif
++  for (const auto& Reloc : Relocs) {
++    SetCursorOffset(Reloc.Offset);
++    switch (Reloc.Type) {
++    case BlockCache::RelocType::ExitLinker:
++      dc64(GetNamedSymbolLiteral(*CTX, RelocNamedSymbolLiteral::NamedSymbol::SYMBOL_LITERAL_EXITFUNCTION_LINKER));
++      break;
++    case BlockCache::RelocType::GuestRIPLiteral: dc64(ImageBase + Reloc.RVA); break;
++    case BlockCache::RelocType::GuestRIPMove:
++      LoadConstant(ARMEmitter::Size::i64Bit, ARMEmitter::Register(Reloc.Register), ImageBase + Reloc.RVA, Arm64Emitter::PadType::DOPAD);
++      break;
++    }
++  }
++}
++
+ fextl::vector<FEXCore::CPU::Relocation> Arm64JITCore::TakeRelocations(uint64_t GuestBaseAddress) {
+   // Rebase relocations to library base address
+   for (auto& Relocation : Relocations) {
+diff --git a/FEXCore/Source/Interface/Core/JIT/BranchOps.cpp b/FEXCore/Source/Interface/Core/JIT/BranchOps.cpp
+index 6a0d4989547c541b0847b9b36d0a5b940060b731..9d63982cd40d34b407af78f303140f812be2364a 100644
+--- a/FEXCore/Source/Interface/Core/JIT/BranchOps.cpp
++++ b/FEXCore/Source/Interface/Core/JIT/BranchOps.cpp
+@@ -85,6 +85,7 @@ DEF_OP(ExitFunction) {
+   }
+ 
+   uint64_t NewRIP;
++  CodeData.HasAbsoluteExit |= IsInlineConstant(Op->NewRIP);
+ 
+   if constexpr (Context::BLOCK_DEBUGGING) {
+     // Skip block linking when BLOCK_DEBUGGING as it adds overhead and is unncessary.
+diff --git a/FEXCore/Source/Interface/Core/JIT/JIT.cpp b/FEXCore/Source/Interface/Core/JIT/JIT.cpp
+index 24b4b1d6912b26fc77f05682036c96797fefae75..30bd73cdf4a2c64995b43b1de0c50f07ce232830 100644
+--- a/FEXCore/Source/Interface/Core/JIT/JIT.cpp
++++ b/FEXCore/Source/Interface/Core/JIT/JIT.cpp
+@@ -730,6 +730,7 @@ Arm64JITCore::Arm64JITCore(FEXCore::Context::ContextImpl* ctx, FEXCore::Core::In
+ 
+     // Common
+     auto& Ptrs = ThreadState->CurrentFrame->Pointers;
++    Ptrs.GuestBase = CTX->GetGuestBase();
+ 
+     Ptrs.PrintValue = reinterpret_cast<uint64_t>(PrintValue);
+     Ptrs.PrintVectorValue = reinterpret_cast<uint64_t>(PrintVectorValue);
+@@ -1002,6 +1003,7 @@ CPUBackend::CompiledCode Arm64JITCore::CompileCode(uint64_t Entry, uint64_t Size
+   Relocations.resize(PrevNumAllocations, FEXCore::CPU::Relocation::Default()); // Discard any relocations generated from a previous attempt
+ 
+   CodeData.EntryPoints.clear();
++  CodeData.HasAbsoluteExit = false;
+ 
+   // Fairly excessive buffer range to make sure we don't overflow
+   // One page baseline, plus SSANodeMultipler bytes, plus another page for guard page.
+@@ -1244,6 +1246,22 @@ CPUBackend::CompiledCode Arm64JITCore::CompileCode(uint64_t Entry, uint64_t Size
+     SetCursorOffset(PrevCur);
+   }
+ 
++  return CommitCode(PrevNumAllocations, CodeOnlySize, DebugData);
++}
++
++CPUBackend::CompiledCode Arm64JITCore::InstallCode(CPUBackend::CompiledCode Code) {
++  IR = nullptr;
++  CodeData = std::move(Code);
++  SetBuffer(CodeData.BlockBegin, CodeData.Size);
++  SetCursorOffset(CodeData.Size);
++  const auto* Header = reinterpret_cast<const JITCodeHeader*>(CodeData.BlockBegin);
++  return CommitCode(Relocations.size(), Header->OffsetToBlockTail - sizeof(JITCodeHeader), nullptr);
++}
++
++CPUBackend::CompiledCode Arm64JITCore::CommitCode(size_t PrevNumAllocations, uint64_t CodeOnlySize, FEXCore::Core::DebugData* DebugData) {
++  auto* const TempCodeBuffer = CodeData.BlockBegin;
++  auto CodeBegin = TempCodeBuffer + sizeof(JITCodeHeader);
++
+   // Migrate the compile output from temporary storage to the actual CodeBuffer.
+   // This can block progress in other compiling threads, so the duration of the lock should be as small as possible.
+   {
+@@ -1369,6 +1387,7 @@ CPUBackend::CompiledCode Arm64JITCore::CompileCode(uint64_t Entry, uint64_t Size
+     // Adjust host addresses
+     const auto Delta = GetCursorAddress<uint8_t*>() - CodeData.BlockBegin;
+     CodeData.BlockBegin += Delta;
++    CodeData.BufferOffset = CodeBuffers.LatestOffset;
+     for (auto& EntryPoint : CodeData.EntryPoints) {
+       EntryPoint.second += Delta;
+     }
+@@ -1416,7 +1435,9 @@ CPUBackend::CompiledCode Arm64JITCore::CompileCode(uint64_t Entry, uint64_t Size
+   }
+   /* perf-silenced */ // LogMan::Msg::IFmt("[iOS] Arm64JIT: CompileCode done, returning");
+ 
+-  TempAllocator.DelayedDisownBuffer();
++  if (IR) {
++    TempAllocator.DelayedDisownBuffer();
++  }
+ 
+ #ifdef __APPLE__
+   // On iOS with TXM, RX pages are execute-only. __builtin___clear_cache does
+@@ -1446,11 +1467,11 @@ CPUBackend::CompiledCode Arm64JITCore::CompileCode(uint64_t Entry, uint64_t Size
+ #endif
+ 
+ #ifdef VIXL_DISASSEMBLER
+-  if (Disassemble() & FEXCore::Config::Disassemble::STATS) {
++  if (IR && Disassemble() & FEXCore::Config::Disassemble::STATS) {
+     auto HeaderOp = IR->GetHeader();
+     LOGMAN_THROW_A_FMT(HeaderOp->Header.Op == IR::OP_IRHEADER, "First op wasn't IRHeader");
+ 
+-    LogMan::Msg::IFmt("RIP: 0x{:x}", Entry);
++    LogMan::Msg::IFmt("RIP: 0x{:x}", HeaderOp->OriginalRIP);
+     LogMan::Msg::IFmt("Guest Code instructions: {}", HeaderOp->NumHostInstructions);
+     LogMan::Msg::IFmt("Host Code instructions: {}", CodeOnlySize >> 2);
+     LogMan::Msg::IFmt("Blow-up Amt: {}x", double(CodeOnlySize >> 2) / double(HeaderOp->NumHostInstructions));
+@@ -1469,8 +1490,10 @@ CPUBackend::CompiledCode Arm64JITCore::CompileCode(uint64_t Entry, uint64_t Size
+   }
+ #endif
+ 
+-  DebugData->HostCodeSize = CodeData.Size;
+-  DebugData->Relocations = &Relocations;
++  if (DebugData) {
++    DebugData->HostCodeSize = CodeData.Size;
++    DebugData->Relocations = &Relocations;
++  }
+ 
+   this->IR = nullptr;
+ 
+diff --git a/FEXCore/Source/Interface/Core/JIT/JITClass.h b/FEXCore/Source/Interface/Core/JIT/JITClass.h
+index dbdb492d501c4bdc04f2ca716a1650c45a89e12c..fdf7b7405643317f4088d69343a0dae77bc43b74 100644
+--- a/FEXCore/Source/Interface/Core/JIT/JITClass.h
++++ b/FEXCore/Source/Interface/Core/JIT/JITClass.h
+@@ -54,6 +54,9 @@ public:
+   CPUBackend::CompiledCode CompileCode(uint64_t Entry, uint64_t Size, bool SingleInst, const FEXCore::IR::IRListView* IR,
+                                        FEXCore::Core::DebugData* DebugData, bool CheckTF) override;
+ 
++  void RelocateCode(std::span<uint8_t> Code, std::span<const BlockCache::Reloc> Relocs, uint64_t ImageBase) override;
++  CPUBackend::CompiledCode InstallCode(CPUBackend::CompiledCode Code) override;
++
+   void ClearCache() override;
+ 
+   void ClearRelocations() override {
+@@ -90,6 +93,9 @@ private:
+   uint64_t IosRingEntryRIP {};   /* ml1205: block entry recorded by EmitEntryPoint */
+   CPUBackend::CompiledCode CodeData {};
+ 
++  // Moves the block described by CodeData from temporary storage to the code buffer
++  CPUBackend::CompiledCode CommitCode(size_t PrevNumAllocations, uint64_t CodeOnlySize, FEXCore::Core::DebugData* DebugData);
++
+   fextl::vector<ARMEmitter::BiDirectionalLabel> JumpTargets;
+ 
+   ARMEmitter::BiDirectionalLabel* JumpTarget(IR::OrderedNodeWrapper Node) {
+diff --git a/FEXCore/include/FEXCore/Core/BlockCache.h b/FEXCore/include/FEXCore/Core/BlockCache.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..a4e866af9f74064910bdbe51656347606f1151fc
+--- /dev/null
++++ b/FEXCore/include/FEXCore/Core/BlockCache.h
+@@ -0,0 +1,168 @@
++// SPDX-License-Identifier: MIT
++#pragma once
++
++#include <FEXCore/fextl/memory.h>
++#include <FEXCore/fextl/unordered_set.h>
++#include <FEXCore/fextl/vector.h>
++
++#include <atomic>
++#include <cstddef>
++#include <cstdint>
++#include <mutex>
++#include <span>
++
++namespace FEXCore {
++
++/**
++ * MADEIRA: translated blocks of one guest image, kept on disk between launches (config option BlockCache).
++ *
++ * The file only ever saves translation work. CompileBlock looks a block up here when it would otherwise
++ * translate it, compares the guest bytes it was made from with the bytes now in memory, and then installs it
++ * the way a fresh translation is installed (same code buffer, same invalidation tracking).
++ *
++ * File: one FileHeader, then chunks that are appended and never rewritten. A chunk is a ChunkHeader, its
++ * IndexEntry list and the payloads. The index is checksummed per chunk when the file is opened, a payload when
++ * its block is used. A torn or damaged chunk ends the file: the writer continues from there.
++ */
++
++// The file behind a cache, opened by the frontend.
++class BlockCacheStorage {
++public:
++  virtual ~BlockCacheStorage() = default;
++
++  // The file's contents when it was opened. The view may change if the file is damaged, so data is copied before it is checked.
++  virtual std::span<const std::byte> Contents() const = 0;
++  // False when another process writes this file
++  virtual bool IsWritable() const = 0;
++  virtual bool Write(uint64_t Offset, std::span<const std::byte> Data) = 0;
++};
++
++class BlockCache final {
++public:
++  struct Key {
++    uint64_t Low;
++    uint64_t High;
++    bool operator==(const Key&) const = default;
++  };
++
++  enum class RelocType : uint8_t {
++    ExitLinker,      // 8 byte literal: address of the block linker
++    GuestRIPLiteral, // 8 byte literal: image base + RVA
++    GuestRIPMove,    // 4 instructions: Register = image base + RVA
++  };
++
++  struct Reloc {
++    uint32_t Offset; // From the start of the block's host code
++    uint32_t RVA;
++    RelocType Type;
++    uint8_t Register;
++    uint16_t Pad;
++  };
++
++  struct EntryPoint {
++    uint32_t RVA;
++    uint32_t HostOffset;
++  };
++
++  struct GuestRange {
++    uint32_t RVA;
++    uint32_t Size;
++  };
++
++  struct Block {
++    uint64_t GuestHash; // Of the guest bytes in Ranges
++    std::span<uint8_t> Code;
++    std::span<const Reloc> Relocs;
++    std::span<const EntryPoint> EntryPoints;
++    std::span<const GuestRange> Ranges;
++    std::span<const uint32_t> Pages; // RVAs of the guest pages tracked for invalidation
++  };
++
++  struct IndexEntry {
++    uint32_t RVA;
++    uint32_t Variant;   // Runtime state the code depends on, see ContextImpl::BlockCacheVariant
++    uint64_t GuestHash;
++    uint64_t Checksum;  // Of the payload
++    uint32_t Offset;    // Of the payload, from the first payload of the chunk
++    uint32_t Size;
++  };
++
++  struct Entry {
++    IndexEntry Index;
++    uint64_t FileOffset;
++    uint32_t Next;
++  };
++
++  // A file stops growing at this size
++  static constexpr uint64_t MAX_FILE_SIZE = 64 * 1024 * 1024;
++
++  BlockCache(fextl::unique_ptr<BlockCacheStorage> Storage, const Key& FileKey);
++
++  // Walks the blocks saved for this address: several exist if the guest code there differed between launches.
++  const Entry* Find(uint32_t RVA, uint32_t Variant) const {
++    return Match(Buckets.empty() ? NO_ENTRY : Buckets[Bucket(RVA)], RVA, Variant);
++  }
++  const Entry* FindNext(const Entry* E) const {
++    return Match(E->Next, E->Index.RVA, E->Index.Variant);
++  }
++
++  // Copies a block out of the file into Buffer. False if the data is damaged.
++  bool Load(const Entry& E, fextl::vector<uint64_t>& Buffer, Block& Result) const;
++
++  // The guest can suspend or end a thread at any point, also while it is in here. So the locks for these two are only tried:
++  // a block that can't be queued now is translated again next launch, and queued blocks are written by a later Save.
++  // Queues a block to be saved.
++  void Record(uint32_t RVA, uint32_t Variant, const Block& NewBlock);
++
++  // Writes the queued blocks.
++  void Save();
++
++  size_t UnsavedSize() const {
++    return Unsaved.load(std::memory_order_relaxed);
++  }
++  size_t NumEntries() const {
++    return Entries.size();
++  }
++
++private:
++  static constexpr uint32_t NO_ENTRY = ~0U;
++
++  uint32_t Bucket(uint32_t RVA) const {
++    return (RVA * 0x9E37'79B1U) >> BucketShift;
++  }
++
++  const Entry* Match(uint32_t Index, uint32_t RVA, uint32_t Variant) const {
++    for (; Index != NO_ENTRY; Index = Entries[Index].Next) {
++      const auto& E = Entries[Index];
++      if (E.Index.RVA == RVA && E.Index.Variant == Variant) {
++        return &E;
++      }
++    }
++    return nullptr;
++  }
++
++  static uint64_t Identity(const IndexEntry& E);
++
++  // Returns the offset of the first byte that isn't valid
++  uint64_t ReadIndex(std::span<const std::byte> File);
++
++  const fextl::unique_ptr<BlockCacheStorage> Storage;
++  const Key FileKey;
++
++  // Contents of the file when it was opened. Not changed afterwards, so it is read without a lock.
++  fextl::vector<Entry> Entries;
++  fextl::vector<uint32_t> Buckets;
++  uint32_t BucketShift {31};
++
++  std::mutex RecordMutex; // Protects the members below
++  fextl::vector<IndexEntry> NewIndex;
++  fextl::vector<std::byte> NewPayload;
++  fextl::unordered_set<uint64_t> Recorded; // Identity() of the blocks recorded by this process
++  std::atomic<size_t> Unsaved {};
++  std::atomic<bool> CanRecord {};
++
++  std::mutex SaveMutex; // Protects FileSize and the order of writes
++  uint64_t FileSize {};
++};
++
++} // namespace FEXCore
+diff --git a/FEXCore/include/FEXCore/Core/CodeCache.h b/FEXCore/include/FEXCore/Core/CodeCache.h
+index bd99d4bd2ef1e902c068232117e0ed1888ba50c1..afd5136f0dc1789938957fe4b3ca40b4e650658e 100644
+--- a/FEXCore/include/FEXCore/Core/CodeCache.h
++++ b/FEXCore/include/FEXCore/Core/CodeCache.h
+@@ -19,6 +19,7 @@
+ #include <unistd.h>
+ 
+ namespace FEXCore {
++class BlockCache;
+ 
+ namespace Core {
+   struct InternalThreadState;
+@@ -51,6 +52,9 @@ struct ExecutableFileInfo {
+   uint64_t FileId = 0;
+   fextl::string Filename;
+   fextl::robin_map<uint32_t, GuestRelocationType> Relocations;
++
++  // MADEIRA: owned by the frontend, which keeps it for the life of the process. nullptr if this image isn't cached.
++  FEXCore::BlockCache* BlockCache {};
+ };
+ 
+ // Information associated with a specific section of an executable file
+diff --git a/FEXCore/include/FEXCore/Core/Context.h b/FEXCore/include/FEXCore/Core/Context.h
+index ec61b90bf82769e34b42bb229d7781ecb98d3853..5bc776ec6e107426c4e68bc104408faa154bf6f0 100644
+--- a/FEXCore/include/FEXCore/Core/Context.h
++++ b/FEXCore/include/FEXCore/Core/Context.h
+@@ -1,8 +1,11 @@
+ // SPDX-License-Identifier: MIT
+ #pragma once
+ #include <functional>
++#include <optional>
++#include <span>
+ #include <stdint.h>
+ 
++#include <FEXCore/Core/BlockCache.h>
+ #include <FEXCore/Core/SignalDelegator.h>
+ #include <FEXCore/Core/CodeCache.h>
+ #include <FEXCore/Core/CPUID.h>
+@@ -137,6 +140,10 @@ public:
+   FEX_DEFAULT_VISIBILITY virtual FEXCore::CPUID::FunctionResults RunCPUIDFunctionName(uint32_t Function, uint32_t Leaf, uint32_t CPU) = 0;
+ 
+   virtual AbstractCodeCache& GetCodeCache() = 0;
++
++  // MADEIRA: identifies everything besides the guest code that translated code depends on. BuildId names this build of FEX.
++  // Empty if the BlockCache option is off or can't be used with the other options. Call after InitCore.
++  virtual std::optional<BlockCache::Key> GetBlockCacheKey(std::span<const uint8_t> BuildId) = 0;
+   virtual void SetCodeMapWriter(fextl::unique_ptr<CodeMapWriter>) = 0;
+   virtual void FlushAndCloseCodeMap() = 0;
+ 
+diff --git a/FEXCore/include/FEXCore/Core/CoreState.h b/FEXCore/include/FEXCore/Core/CoreState.h
+index bd11b42ca8dba29b9266e92b6e56402b2173f285..66c40bf4ea56f34ff55f1371f8b74fbde3819c97 100644
+--- a/FEXCore/include/FEXCore/Core/CoreState.h
++++ b/FEXCore/include/FEXCore/Core/CoreState.h
+@@ -392,6 +392,7 @@ struct JITPointers {
+   uint64_t F64FYL2XP1Handler {};
+   uint64_t F64FPREMHandler {};
+   uint64_t F64FPREM1Handler {};
++  uint64_t GuestBase {}; // MADEIRA: see Arm64Emitter::LoadGuestBaseReg
+   /**  @} */
+ 
+   // Copy of process-wide named vector constants data.
+diff --git a/Source/Windows/ARM64EC/CMakeLists.txt b/Source/Windows/ARM64EC/CMakeLists.txt
+index 187f90e25c3254739475b9357b20b20b81d07fbf..dd7096d04b213be7e4492709a467cdf82f737834 100644
+--- a/Source/Windows/ARM64EC/CMakeLists.txt
++++ b/Source/Windows/ARM64EC/CMakeLists.txt
+@@ -42,6 +42,8 @@ else()
+   target_link_options(arm64ecfex PRIVATE -static -nostdlib -nostartfiles -nodefaultlibs -lc++ -lc++abi -lunwind)
+   target_link_libraries(arm64ecfex PRIVATE ${LIBGCC_PATH})
+ endif()
++# MADEIRA: ties the files of the BlockCache option to this exact build (ImageTracker.cpp, GetBuildId)
++target_link_options(arm64ecfex PRIVATE -Wl,--build-id)
+ install(TARGETS arm64ecfex RUNTIME
+   DESTINATION ${CMAKE_INSTALL_LIBDIR}
+   COMPONENT Runtime)
+diff --git a/Source/Windows/Common/BlockCacheFile.cpp b/Source/Windows/Common/BlockCacheFile.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..5603d9765a0ed6625ce5cd00b4a89c8d0bc1bae7
+--- /dev/null
++++ b/Source/Windows/Common/BlockCacheFile.cpp
+@@ -0,0 +1,177 @@
++// SPDX-License-Identifier: MIT
++#include <FEXCore/Utils/LogManager.h>
++#include <FEXCore/fextl/fmt.h>
++#include <FEXCore/fextl/string.h>
++#include <FEXCore/fextl/vector.h>
++#include "Common/Config.h"
++
++#include <algorithm>
++#include <array>
++#include <cstring>
++#include <utility>
++#include <winternl.h>
++
++#include "BlockCacheFile.h"
++#include "Handle.h"
++#include "Priv.h"
++
++namespace FEX::Windows {
++namespace {
++  // Of all cache files together. The least recently used ones are deleted above this.
++  constexpr uint64_t MAX_DIRECTORY_SIZE = 256 * 1024 * 1024;
++
++  class BlockCacheFile final : public FEXCore::BlockCacheStorage {
++  public:
++    BlockCacheFile(ScopedHandle File, bool Writable, std::span<const std::byte> View)
++      : File {std::move(File)}
++      , Writable {Writable}
++      , View {View} {}
++
++    std::span<const std::byte> Contents() const override {
++      return View;
++    }
++
++    bool IsWritable() const override {
++      return Writable;
++    }
++
++    bool Write(uint64_t Offset, std::span<const std::byte> Data) override {
++      IO_STATUS_BLOCK IOSB {};
++      LARGE_INTEGER Position {.QuadPart = static_cast<LONGLONG>(Offset)};
++      return NT_SUCCESS(NtWriteFile(*File, nullptr, nullptr, nullptr, &IOSB, Data.data(), Data.size(), &Position, nullptr)) &&
++             IOSB.Information == Data.size();
++    }
++
++  private:
++    const ScopedHandle File;
++    const bool Writable;
++    const std::span<const std::byte> View;
++  };
++
++  NTSTATUS Open(ScopedHandle& Result, const fextl::string& Path, ACCESS_MASK Access, ULONG Share, ULONG Disposition, ULONG Options) {
++    ScopedUnicodeString NtPath((fextl::string {"\\??\\"} + Path).c_str());
++    OBJECT_ATTRIBUTES Attributes;
++    InitializeObjectAttributes(&Attributes, &*NtPath, OBJ_CASE_INSENSITIVE, nullptr, nullptr);
++    IO_STATUS_BLOCK IOSB;
++    HANDLE Handle = INVALID_HANDLE_VALUE;
++    const NTSTATUS Status = NtCreateFile(&Handle, Access | SYNCHRONIZE, &Attributes, &IOSB, nullptr, FILE_ATTRIBUTE_NORMAL, Share, Disposition,
++                                         Options | FILE_SYNCHRONOUS_IO_NONALERT, nullptr, 0);
++    if (NT_SUCCESS(Status)) {
++      Result.reset(Handle);
++    }
++    return Status;
++  }
++
++  // A file in use can't be deleted (its writer doesn't share delete access) and is skipped.
++  void DeleteOldFiles(const ScopedHandle& Directory, const fextl::string& Path) {
++    struct FoundFile {
++      int64_t LastWrite;
++      uint64_t Size;
++      std::wstring Name;
++    };
++    std::vector<FoundFile> Files;
++    uint64_t Total = 0;
++
++    alignas(8) std::array<uint8_t, 0x1000> Buffer;
++    IO_STATUS_BLOCK IOSB;
++    for (bool First = true;
++         NT_SUCCESS(NtQueryDirectoryFile(*Directory, nullptr, nullptr, nullptr, &IOSB, Buffer.data(), Buffer.size(),
++                                         FileBothDirectoryInformation, FALSE, nullptr, First));
++         First = false) {
++      for (const uint8_t* Entry = Buffer.data();;) {
++        const auto* Info = reinterpret_cast<const FILE_BOTH_DIRECTORY_INFORMATION*>(Entry);
++        if (!(Info->FileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
++          Files.push_back({Info->LastWriteTime.QuadPart, static_cast<uint64_t>(Info->EndOfFile.QuadPart),
++                           std::wstring {Info->FileName, Info->FileNameLength / sizeof(WCHAR)}});
++          Total += Files.back().Size;
++        }
++        if (!Info->NextEntryOffset) {
++          break;
++        }
++        Entry += Info->NextEntryOffset;
++      }
++    }
++
++    std::ranges::sort(Files, {}, &FoundFile::LastWrite);
++    for (const auto& File : Files) {
++      if (Total <= MAX_DIRECTORY_SIZE) {
++        break;
++      }
++      UNICODE_STRING Name = InitUnicodeString(File.Name.c_str());
++      OBJECT_ATTRIBUTES Attributes;
++      InitializeObjectAttributes(&Attributes, &Name, OBJ_CASE_INSENSITIVE, *Directory, nullptr);
++      HANDLE Handle;
++      if (NT_SUCCESS(NtOpenFile(&Handle, DELETE | SYNCHRONIZE, &Attributes, &IOSB, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
++                                FILE_DELETE_ON_CLOSE | FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT))) {
++        NtClose(Handle);
++        Total -= File.Size;
++      }
++    }
++  }
++
++  // Creates the directory if necessary. Empty on failure.
++  fextl::string PrepareDirectory() {
++    fextl::string Path = FEX::Config::GetCacheDirectory();
++    ScopedHandle Directory;
++    for (const char* Child : {"", "blockcache\\"}) {
++      Path += Child;
++      const NTSTATUS Status = Open(Directory, Path, FILE_LIST_DIRECTORY, FILE_SHARE_READ | FILE_SHARE_WRITE, FILE_OPEN_IF, FILE_DIRECTORY_FILE);
++      if (!NT_SUCCESS(Status)) {
++        LogMan::Msg::EFmt("[block-cache] off: can't open {} ({:#x})", Path, static_cast<uint32_t>(Status));
++        return {};
++      }
++    }
++    DeleteOldFiles(Directory, Path);
++    return Path;
++  }
++} // namespace
++
++fextl::unique_ptr<FEXCore::BlockCacheStorage> OpenBlockCacheFile(std::string_view Name) {
++  static const fextl::string Directory = PrepareDirectory();
++  if (Directory.empty()) {
++    return nullptr;
++  }
++
++  const fextl::string Path = Directory + fextl::string {Name};
++  ScopedHandle File;
++  bool Writable = true;
++  if (!NT_SUCCESS(Open(File, Path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ, FILE_OPEN_IF, FILE_NON_DIRECTORY_FILE))) {
++    Writable = false;
++    if (!NT_SUCCESS(Open(File, Path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, FILE_OPEN, FILE_NON_DIRECTORY_FILE))) {
++      return nullptr;
++    }
++  }
++
++  IO_STATUS_BLOCK IOSB;
++  FILE_STANDARD_INFORMATION Info;
++  if (!NT_SUCCESS(NtQueryInformationFile(*File, &IOSB, &Info, sizeof(Info), FileStandardInformation))) {
++    return nullptr;
++  }
++  const uint64_t Size = std::min<uint64_t>(Info.EndOfFile.QuadPart, FEXCore::BlockCache::MAX_FILE_SIZE);
++
++  std::span<const std::byte> View;
++  if (Size) {
++    HANDLE Section;
++    if (!NT_SUCCESS(NtCreateSection(&Section, SECTION_MAP_READ, nullptr, nullptr, PAGE_READONLY, SEC_COMMIT, *File))) {
++      return nullptr;
++    }
++    void* Address {};
++    SIZE_T MappedSize = Size;
++    const NTSTATUS Status =
++      NtMapViewOfSection(Section, NtCurrentProcess(), &Address, 0, 0, nullptr, &MappedSize, ViewUnmap, 0, PAGE_READONLY);
++    NtClose(Section);
++    if (!NT_SUCCESS(Status)) {
++      return nullptr;
++    }
++    View = {static_cast<const std::byte*>(Address), Size};
++  }
++
++  if (Writable) {
++    // DeleteOldFiles goes by this time. Zero leaves a field unchanged.
++    FILE_BASIC_INFORMATION Times {};
++    NtQuerySystemTime(&Times.LastWriteTime);
++    NtSetInformationFile(*File, &IOSB, &Times, sizeof(Times), FileBasicInformation);
++  }
++  return fextl::make_unique<BlockCacheFile>(std::move(File), Writable, View);
++}
++} // namespace FEX::Windows
+diff --git a/Source/Windows/Common/BlockCacheFile.h b/Source/Windows/Common/BlockCacheFile.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..7bfc0af61f7f50eac4c9083f8c674943d1eaad66
+--- /dev/null
++++ b/Source/Windows/Common/BlockCacheFile.h
+@@ -0,0 +1,15 @@
++// SPDX-License-Identifier: MIT
++#pragma once
++
++#include <FEXCore/Core/BlockCache.h>
++
++#include <string_view>
++
++namespace FEX::Windows {
++/**
++ * MADEIRA: opens or creates a FEXCore::BlockCache file in <cache directory>\blockcache. Returns nullptr if that fails.
++ * The first process to open a file writes it, others only read it. The mapping stays until the process ends: unmapping it
++ * would notify FEX, which can't take the locks for that while it handles an image.
++ */
++fextl::unique_ptr<FEXCore::BlockCacheStorage> OpenBlockCacheFile(std::string_view Name);
++} // namespace FEX::Windows
+diff --git a/Source/Windows/Common/CMakeLists.txt b/Source/Windows/Common/CMakeLists.txt
+index a9cdeac60e40cc0f670739b2e9a970d77a2b25a7..f4bc7558230adc3097e6b0dfc89b68926ebac578 100644
+--- a/Source/Windows/Common/CMakeLists.txt
++++ b/Source/Windows/Common/CMakeLists.txt
+@@ -8,6 +8,7 @@ target_include_directories(CommonWindowsRuntime PRIVATE "${CMAKE_SOURCE_DIR}/Sou
+ 
+ add_library(CommonWindows STATIC
+   Allocator.cpp
++  BlockCacheFile.cpp
+   CPUFeatures.cpp
+   EnvironmentVariablesHandling.cpp
+   FEXUnixLib.cpp
+diff --git a/Source/Windows/Common/ImageTracker.cpp b/Source/Windows/Common/ImageTracker.cpp
+index 2c46ac6904b666ad95c7af16560ff6a9018bbe01..5aab9161f705b9e3e4b854fa2d3b3f5637633678 100644
+--- a/Source/Windows/Common/ImageTracker.cpp
++++ b/Source/Windows/Common/ImageTracker.cpp
+@@ -22,11 +22,14 @@
+ #include <winternl.h>
+ #include <xxhash.h>
+ 
++#include "BlockCacheFile.h"
+ #include "Handle.h"
+ #include "Module.h"
+ #include "Priv.h"
+ #include "ImageTracker.h"
+ 
++extern "C" IMAGE_DOS_HEADER __ImageBase; // Provided by the linker
++
+ namespace FEX::Windows {
+ static fextl::string ToLower(std::string_view String) {
+   fextl::string Res;
+@@ -112,6 +115,64 @@ static fextl::robin_map<uint32_t, FEXCore::GuestRelocationType> LoadImageRelocat
+   return Result;
+ }
+ 
++// The linker's hash of this module (--build-id): a cache must not outlive the code that filled it.
++static std::span<const uint8_t> GetBuildId() {
++  struct RSDS {
++    std::array<char, 4> Magic;
++    std::array<uint8_t, 16> Guid;
++  };
++  ULONG Size {};
++  const auto* Directory = reinterpret_cast<const IMAGE_DEBUG_DIRECTORY*>(
++    RtlImageDirectoryEntryToData(reinterpret_cast<HMODULE>(&__ImageBase), true, IMAGE_DIRECTORY_ENTRY_DEBUG, &Size));
++  for (const auto& Entry : std::span {Directory, Directory ? Size / sizeof(*Directory) : 0}) {
++    const auto* Info = reinterpret_cast<const RSDS*>(reinterpret_cast<uintptr_t>(&__ImageBase) + Entry.AddressOfRawData);
++    if (Entry.Type == IMAGE_DEBUG_TYPE_CODEVIEW && Entry.SizeOfData >= sizeof(RSDS) && Info->Magic == std::array {'R', 'S', 'D', 'S'}) {
++      return Info->Guid;
++    }
++  }
++  return {};
++}
++
++// Code for images that also hold ARM code depends on which targets are ARM code, which a cached block doesn't describe.
++static bool IsHybridImage(uint64_t Address) {
++  ULONG Size;
++  const auto* LoadConfig = reinterpret_cast<ArchImageLoadConfigDirectory*>(
++    RtlImageDirectoryEntryToData(reinterpret_cast<HMODULE>(Address), true, IMAGE_DIRECTORY_ENTRY_LOAD_CONFIG, &Size));
++  return LoadConfig && LoadConfig->Size > offsetof(ArchImageLoadConfigDirectory, CHPEMetadataPointer) && LoadConfig->CHPEMetadataPointer;
++}
++
++FEXCore::BlockCache* ImageTracker::OpenBlockCache(const MappedImageInfo& Image, std::string_view ModuleName,
++                                                  const fextl::set<uint64_t>& VolatileInstructions,
++                                                  const FEXCore::IntervalList<uint64_t>& VolatileValidRanges) {
++  auto Key = CTX.GetBlockCacheKey(GetBuildId());
++  const uint64_t Base = Image.SectionInfo.FileStartVA;
++  if (!Key || ModuleName.empty() || IsHybridImage(Base)) {
++    return nullptr;
++  }
++
++  // The guest code itself is compared for each block. What else the translation of this image depends on is the volatile metadata.
++  fextl::vector<uint64_t> Data {Key->Low, Key->High, Image.Info.FileId, VolatileInstructions.size()};
++  for (const uint64_t Address : VolatileInstructions) {
++    Data.push_back(Address - Base);
++  }
++  for (const auto& Range : VolatileValidRanges) {
++    Data.push_back(Range.Offset - Base);
++    Data.push_back(Range.End - Base);
++  }
++  const auto Hash = XXH3_128bits(Data.data(), Data.size() * sizeof(uint64_t));
++  *Key = {Hash.low64, Hash.high64};
++
++  const auto FileName = fextl::fmt::format("{}-{:016x}{:016x}.fexblk", ToLower(ModuleName), Key->High, Key->Low);
++  auto [It, Inserted] = BlockCaches.try_emplace(FileName);
++  if (Inserted) {
++    if (auto File = OpenBlockCacheFile(FileName)) {
++      It->second = fextl::make_unique<FEXCore::BlockCache>(std::move(File), *Key);
++      LogMan::Msg::EFmt("[block-cache] {}: {} blocks saved earlier", FileName, It->second->NumEntries());
++    }
++  }
++  return It->second.get();
++}
++
+ ImageTracker::ImageTracker(FEXCore::Context::Context& CTX, bool IsGeneratingCache)
+   : CTX {CTX}
+   , ExtendedMetaData {FEX::VolatileMetadata::ParseExtendedVolatileMetadata(ExtendedVolatileMetadataConfig())}
+@@ -187,6 +248,8 @@ FEXCore::ExecutableFileSectionInfo ImageTracker::HandleImageMap(std::string_view
+     FEX::VolatileMetadata::ApplyFEXExtendedVolatileMetadata(It->second, VolatileInstructions, VolatileValidRanges, Address, EndAddress);
+   }
+ 
++  ImageInfo->Info.BlockCache = OpenBlockCache(*ImageInfo, ModuleName, VolatileInstructions, VolatileValidRanges);
++
+   if (!VolatileInstructions.empty() || !VolatileValidRanges.Empty()) {
+     LogMan::Msg::DFmt("Loaded volatile metadata for {:X}: {} entries", Address, VolatileInstructions.size());
+     CTX.AddForceTSOInformation(VolatileValidRanges, std::move(VolatileInstructions));
+diff --git a/Source/Windows/Common/ImageTracker.h b/Source/Windows/Common/ImageTracker.h
+index dcbc06d00a8ef939b46888eaa2ae3866d7242ba1..69e71bd7f4890f7b121df0f99f12671d164d1cd5 100644
+--- a/Source/Windows/Common/ImageTracker.h
++++ b/Source/Windows/Common/ImageTracker.h
+@@ -9,7 +9,10 @@
+ 
+ #include <FEXCore/Utils/CompilerDefs.h>
+ #include <FEXCore/Config/Config.h>
++#include <FEXCore/Core/BlockCache.h>
+ #include <FEXCore/Core/CodeCache.h>
++#include <FEXCore/Utils/IntervalList.h>
++#include <FEXCore/fextl/set.h>
+ 
+ #include "Common/VolatileMetadata.h"
+ #include "Module.h"
+@@ -60,6 +63,9 @@ private:
+   };
+ 
+   void LoadAOTImages(MappedImageInfo& Info);
++  // MADEIRA: finds or opens the image's BlockCache. nullptr if the option is off or the image can't be cached.
++  FEXCore::BlockCache* OpenBlockCache(const MappedImageInfo& Info, std::string_view ModuleName, const fextl::set<uint64_t>& VolatileInstructions,
++                                      const FEXCore::IntervalList<uint64_t>& VolatileValidRanges);
+ 
+   FEXCore::Context::Context& CTX;
+ 
+@@ -69,6 +75,7 @@ private:
+   std::shared_mutex ImagesLock;
+   std::map<uint64_t, MappedImageInfo> MappedImages;
+   std::map<fextl::string, AOTImageInfo> AOTImages;
++  std::map<fextl::string, fextl::unique_ptr<FEXCore::BlockCache>> BlockCaches; // By file name. Never removed, see BlockCacheFile.h
+ 
+   std::string ActiveCodeMapPath;
+   bool IsGeneratingCache;
+diff --git a/Source/Windows/WOW64/CMakeLists.txt b/Source/Windows/WOW64/CMakeLists.txt
+index b1efc1807a7ae9ab5f743f9b7854c21f40009a03..b88da7e68b60bb61dad076695c0c065d97b8cbbb 100644
+--- a/Source/Windows/WOW64/CMakeLists.txt
++++ b/Source/Windows/WOW64/CMakeLists.txt
+@@ -38,6 +38,8 @@ else()
+   target_link_options(wow64fex PRIVATE -static -nostdlib -nostartfiles -nodefaultlibs -lc++ -lc++abi -lunwind)
+   target_link_libraries(wow64fex PRIVATE ${LIBGCC_PATH})
+ endif()
++# MADEIRA: ties the files of the BlockCache option to this exact build (ImageTracker.cpp, GetBuildId)
++target_link_options(wow64fex PRIVATE -Wl,--build-id)
+ install(TARGETS wow64fex RUNTIME
+   DESTINATION ${CMAKE_INSTALL_LIBDIR}
+   COMPONENT Runtime)
