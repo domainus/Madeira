@@ -219,6 +219,13 @@ OVERLAY = {
                         "draw before it; a buffer bound again with only a new offset is sent as an offset. Every draw "
                         "still runs with exactly the state it set (about half of a Horizon Zero Dawn draw's Metal "
                         "calls were such repeats). 0: every draw sends all of it, as before. Read once per game start."},
+    "use-once": {"category": "Direct3D 12", "title": "Declare viewed textures once per encoder, not per draw",
+                "kind": "bool", "default": "1",
+                "note": "Default on. A Metal encoder is told once which textures and root resources its draws may use, "
+                        "and again when a view was created or destroyed since, instead of at every draw. Matters in "
+                        "games with up to 256 viewed textures; above that the lists were not sent already. 0: every "
+                        "draw declares all of them, as before (for telling a regression apart on the device). Read "
+                        "once per game start."},
     "addr-scan": {"category": "Direct3D 12", "title": "Quicker GPU-address lookups",
                 "kind": "bool", "default": "1",
                 "note": "Default on. Finding the buffer behind a GPU address (every vertex buffer, index buffer and root "
