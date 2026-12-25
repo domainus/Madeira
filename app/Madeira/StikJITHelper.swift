@@ -249,14 +249,8 @@ enum StikJITHelper {
     /// needs more than 128MB.
     static func fixedBaseWindowMB(in folder: URL) -> (mb: Int, exe: String)? {
         let winBase: UInt64 = 0x140000000, ceiling: UInt64 = 0x180000000
-        guard let walker = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: nil,
-                                                          options: [.skipsHiddenFiles, .skipsPackageDescendants]) else { return nil }
         var best: (end: UInt64, exe: String)? = nil
-        var seen = 0
-        for case let url as URL in walker {
-            guard url.pathExtension.lowercased() == "exe" else { continue }
-            seen += 1
-            if seen > 256 { break }
+        for url in programs(under: folder, limit: 256) {
             guard let fh = try? FileHandle(forReadingFrom: url) else { continue }
             let head = (try? fh.read(upToCount: 4096)) ?? Data()
             try? fh.close()
@@ -283,6 +277,33 @@ enum StikJITHelper {
         guard let found = best else { return nil }
         let mb = Int((found.end - winBase + (16 << 20) - 1) >> 24) * 16
         return (mb: mb, exe: found.exe)
+    }
+
+    /// The first `limit` .exe files under `folder`, without hidden items, package contents or
+    /// linked folders: what FileManager's enumerator finds, in its order, without making a URL
+    /// for each of a game's thousands of other files.
+    static func programs(under folder: URL, limit: Int) -> [URL] {
+        var found: [URL] = []
+        func walk(_ directory: String) {
+            guard let stream = opendir(directory) else { return }
+            defer { closedir(stream) }
+            while found.count < limit, let entry = readdir(stream) {
+                let isFolder = entry.pointee.d_type == UInt8(DT_DIR)
+                let name = UnsafeRawPointer(entry).advanced(by: MemoryLayout<dirent>.offset(of: \.d_name)!)
+                    .assumingMemoryBound(to: CChar.self)
+                let dot = strrchr(name, 0x2e)   // "."
+                let isProgram = dot.map { strcasecmp($0, ".exe") == 0 } ?? false
+                guard isFolder || isProgram, name.pointee != 0x2e else { continue }
+                let path = directory + "/" + String(cString: name)
+                if isProgram { found.append(URL(fileURLWithPath: path)) }
+                // Only a name with an extension can be a package (Game.app).
+                if isFolder, dot == nil || (try? URL(fileURLWithPath: path).resourceValues(forKeys: [.isPackageKey]))?.isPackage != true {
+                    walk(path)
+                }
+            }
+        }
+        walk(folder.path)
+        return found
     }
 
     /// Allocate a JIT memory pool via BRK #0xf00d WITHOUT detaching the debugger.
