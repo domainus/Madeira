@@ -170,7 +170,7 @@ final class DeferredMainWork {
         scrollFlush?.cancel(); scrollFlush = nil
         if scrollObserver == nil {
             // A scroll the app lost to the background never reports its end (UIApplication.willResignActiveNotification).
-            let stop: (Notification) -> Void = { [weak self] _ in MainActor.assumeIsolated { self?.endScroll() } }
+            let stop: @Sendable (Notification) -> Void = { [weak self] _ in MainActor.assumeIsolated { self?.endScroll() } }
             scrollObserver = NotificationCenter.default.addObserver(
                 forName: Notification.Name("UIApplicationWillResignActiveNotification"), object: nil, queue: .main, using: stop)
         }

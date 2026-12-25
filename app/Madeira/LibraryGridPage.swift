@@ -576,6 +576,7 @@ struct LibraryGridPage: View {
             .onAppear {
                 steamGames.refresh()
                 if SteamOwnedLibrary.enabled { steam.start(); steam.reconcileSession() }
+                IrohSync.shared.start()
             }
             .onChange(of: scenePhase) { _, phase in
                 if phase == .active { steamGames.refresh(); if SteamOwnedLibrary.enabled { steam.reconcileSession() } }

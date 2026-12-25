@@ -387,15 +387,27 @@ struct GestureZonePanel: View {
                 Spacer()
                 Button {
                     if let i { z.zones[i].locked = zone.locked == true ? nil : true }
-                } label: { Image(systemName: zone.locked == true ? "lock.fill" : "lock.open") }
+                } label: {
+                    Image(systemName: zone.locked == true ? "lock.fill" : "lock.open")
+                        .frame(minWidth: 36, minHeight: 36).contentShape(Rectangle())
+                }
+                .accessibilityLabel(zone.locked == true ? "Unlock zone" : "Lock zone")
                 // A locked zone has no delete button.
                 if zone.locked != true {
                     Button(role: .destructive) {
                         if let i { z.zones.remove(at: i) }
                         z.selected = nil
-                    } label: { Image(systemName: "trash") }
+                    } label: {
+                        Image(systemName: "trash")
+                            .frame(minWidth: 36, minHeight: 36).contentShape(Rectangle())
+                    }
+                    .accessibilityLabel("Delete zone")
                 }
-                Button { z.selected = nil } label: { Image(systemName: "xmark") }
+                Button { z.selected = nil } label: {
+                    Image(systemName: "xmark")
+                        .frame(minWidth: 36, minHeight: 36).contentShape(Rectangle())
+                }
+                .accessibilityLabel("Close")
             }
             Picker("Kind", selection: binding(\.kind)) {
                 ForEach(GestureZoneKind.allCases, id: \.self) { Text($0.title) }

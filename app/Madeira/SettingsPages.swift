@@ -98,6 +98,14 @@ struct SettingsPagesList: View {
     var startDock: (DockGame, Bool) -> Void
     @ObservedObject private var jitState = LibraryJITState.shared
     @ObservedObject private var liquidMetal = LiquidMetalSetting.shared
+    @ObservedObject private var irohSetting = IrohSyncSetting.shared
+    @ObservedObject private var irohSync = IrohSync.shared
+    @ObservedObject private var gog = GOGLibrary.shared
+    @ObservedObject private var itch = ItchLibrary.shared
+    @ObservedObject private var epic = EpicLibrary.shared
+    @ObservedObject private var ea = EALibrary.shared
+    @ObservedObject private var dlsite = DLsiteLibrary.shared
+    @ObservedObject private var jast = JASTLibrary.shared
 
     var body: some View {
         Form {
@@ -126,6 +134,15 @@ struct SettingsPagesList: View {
     private func summary(_ page: SettingsPages.Page) -> String? {
         switch page {
         case .jit: return jitState.enabled ? "On" : "Off"
+        case .saves:
+            if !irohSetting.on { return nil }
+            return irohSync.isPaired ? "iroh Paired" : "iroh On"
+        case .gog: return gog.signedIn ? "Signed in" : nil
+        case .itch: return itch.signedIn ? "Signed in" : nil
+        case .epic: return epic.signedIn ? "Signed in" : nil
+        case .ea: return ea.signedIn ? "Signed in" : nil
+        case .dlsite: return dlsite.signedIn ? "Signed in" : nil
+        case .jast: return jast.signedIn ? "Signed in" : nil
         case .appearance: return liquidMetal.on ? "Liquid metal" : "Liquid Glass"
         default: return nil
         }

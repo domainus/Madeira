@@ -450,7 +450,7 @@ struct EAInstalledGame: Codable, Sendable {
     // MARK: Starting a game
 
     /// The environment the EA app gives a game; cleared before every other launch.
-    static let environmentNames = ["EAAuthCode", "EAEgsProxyIpcPort", "EAEntitlementSource", "EAExternalSource", "EAFreeTrialGame", "EAGameLocale",
+    nonisolated static let environmentNames = ["EAAuthCode", "EAEgsProxyIpcPort", "EAEntitlementSource", "EAExternalSource", "EAFreeTrialGame", "EAGameLocale",
                                    "EAGenericAuthToken", "EALaunchCode", "EALaunchOwner", "EALaunchEAID", "EALaunchEnv", "EALaunchOfflineMode",
                                    "EALsxPort", "EARtPLaunchCode", "EASecureLaunchTokenTemp", "EASteamProxyIpcPort", "OriginSessionKey", "ContentId",
                                    "EAOnErrorExitRetCode", "EAConnectionId", "EALicenseToken", "EALaunchUserAuthToken", "EAAccessTokenJWS"]

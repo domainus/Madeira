@@ -99,12 +99,14 @@ import UserNotifications
             MainActor.assumeIsolated { OnDevicePairing.shared.cancel(reason: "Pairing timed out. Try again when you are ready to pair from Settings.") }
         }
 
+        struct SendableSession: @unchecked Sendable { let pointer: OpaquePointer }
+        let box = SendableSession(pointer: session)
         DispatchQueue.global(qos: .userInitiated).async {
             var bytes: UnsafeMutablePointer<UInt8>?
             var length = 0
             var device: UnsafeMutablePointer<CChar>?
             var failure: UnsafeMutablePointer<CChar>?
-            let status = madeira_rppairing_accept(session, { pin, _ in
+            let status = madeira_rppairing_accept(box.pointer, { pin, _ in
                 guard let pin else { return }
                 let code = String(cString: pin)
                 DispatchQueue.main.async { OnDevicePairing.shared.showPin(code) }

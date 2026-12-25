@@ -2000,7 +2000,14 @@ final class LibraryModel: ObservableObject {
         if ControlPresetsModel.enabled { controls.layoutID = savedLayout }
         let finishedEntry = activeEntry
         current = nil; activeEntry = nil; menu = false; sessionMessage = ""
-        if let finishedEntry { Task { @MainActor in IrohSync.shared.sessionEnded(for: finishedEntry) } }
+        if let finishedEntry {
+            Task { @MainActor in
+                let wasPatch = GamePatchRunner.sessionFinished(entryID: finishedEntry.id)
+                if !wasPatch {
+                    IrohSync.shared.sessionEnded(for: finishedEntry)
+                }
+            }
+        }
         quitRequestedAt = nil; forceCloseOffered = false; dockGameEnded = false; dockGameEndedAt = nil
         displayMode = .fit
         LogStore.shared.setDisplayActive(true)
@@ -4659,6 +4666,11 @@ struct LibraryDetail: View {
                     EAEntrySection(entry: $entry) { leaving = true; dismiss() }
                 }
                 IrohGameSyncSection(entry: entry)
+                GamePatchSection(entry: entry) { patchEntry in
+                    model.save(entry)
+                    play(patchEntry)
+                    dismiss()
+                }
                 Section {
                     FPSChoice(mode: $entry.fpsMode)
                     Toggle("Performance overlay", isOn: $entry.performance)

@@ -367,6 +367,7 @@ private final class IrohNativeClient: @unchecked Sendable {
     @Published private(set) var status: IrohNodeStatus?
     @Published private(set) var discoveredPeers: [IrohDiscoveredPeer] = []
     @Published private(set) var pinSession: IrohPinSession?
+    @Published private(set) var pinExpiresAt: Date?
     @Published private(set) var discovering = false
     @Published private(set) var busyNode = false
     @Published private(set) var gameStates: [String: GameState] = [:]
@@ -437,6 +438,7 @@ private final class IrohNativeClient: @unchecked Sendable {
             await ensureStarted()
         } else {
             pinSession = nil
+            pinExpiresAt = nil
             discoveredPeers = []
             await client.stop()
             status = nil
@@ -510,6 +512,7 @@ private final class IrohNativeClient: @unchecked Sendable {
         do {
             await client.closePinPairing()
             pinSession = nil
+            pinExpiresAt = nil
             try await client.leavePairing()
             status = try await client.status()
             gameStates = [:]
@@ -536,9 +539,11 @@ private final class IrohNativeClient: @unchecked Sendable {
         guard await ensureStarted() else { return }
         busyNode = true; defer { busyNode = false }
         do {
-            pinSession = try await client.openPinPairing(ttlSeconds: 180)
+            let session = try await client.openPinPairing(ttlSeconds: 180)
+            pinSession = session
+            pinExpiresAt = session.expiresInS > 0 ? Date().addingTimeInterval(TimeInterval(session.expiresInS)) : nil
             error = nil
-            log("opened PIN pairing port=\(pinSession?.port ?? 0)")
+            log("opened PIN pairing port=\(session.port)")
         } catch {
             self.error = error.localizedDescription
         }
@@ -547,6 +552,7 @@ private final class IrohNativeClient: @unchecked Sendable {
     func closePinPairing() async {
         await client.closePinPairing()
         pinSession = nil
+        pinExpiresAt = nil
     }
 
     func joinViaPIN(host: String, port: UInt16, pin: String) async {

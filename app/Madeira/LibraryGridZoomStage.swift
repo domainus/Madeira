@@ -508,7 +508,14 @@ final class LibraryGridZoomStage {
         renderLabels(preferring: [level] + others)
     }
 
-    private final class LabelWork { var cancelled = false }
+    private final class LabelWork: @unchecked Sendable {
+        private let lock = NSLock()
+        private var _cancelled = false
+        var cancelled: Bool {
+            get { lock.withLock { _cancelled } }
+            set { lock.withLock { _cancelled = newValue } }
+        }
+    }
 
     private var host: LibraryGridHostController? { session.host }
 

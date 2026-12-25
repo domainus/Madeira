@@ -125,7 +125,7 @@ extension UITouch: LiveTouch {
     private func installObservers() {
         guard observers.isEmpty else { return }
         let center = NotificationCenter.default
-        let stop: (Notification) -> Void = { [weak self] _ in MainActor.assumeIsolated { self?.end() } }
+        let stop: @Sendable (Notification) -> Void = { [weak self] _ in MainActor.assumeIsolated { self?.end() } }
         observers = [
             center.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main, using: stop),
             center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main, using: stop),
