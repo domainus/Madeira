@@ -2200,6 +2200,8 @@ struct ContentView: View {
             case .gogSignIn: GOGSignInView()
             case .epicSignIn: EpicSignInView()
             case .eaSignIn: EASignInView()
+            case .dlsiteSignIn: DLsiteSignInView()
+            case .jastSignIn: JASTSignInView()
             case .dock: MadeiraDockView { startDock($0, compactPool: $1) }
             case .allSettings: AllSettingsView()
             }
@@ -2746,6 +2748,8 @@ struct ContentView: View {
         ItchLibrary.shared.sessionChanged(active: true)
         EpicLibrary.shared.sessionChanged(active: true)
         EALibrary.shared.sessionChanged(active: true)
+        DLsiteLibrary.shared.sessionChanged(active: true)
+        JASTLibrary.shared.sessionChanged(active: true)
         /* ml1095: one config file. Written once from any legacy madeira-*.txt. */
         MadeiraConfig.migrateLegacy { self.logStore.log($0) }
         MadeiraConfig.deleteLegacyFiles { self.logStore.log($0) }   /* ml1096: the old files go once the cfg exists */

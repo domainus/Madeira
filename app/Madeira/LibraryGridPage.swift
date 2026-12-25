@@ -72,7 +72,7 @@ enum LibraryGridFixed: Hashable {
 /// The store sections the original page shows after Other games and Steam (GOG, itch.io, Epic Games, EA app). On the grid each one is
 /// a fixed element hosting the store's own section, its cards laid out by the section as on the original page.
 enum LibraryGridStore: String, CaseIterable {
-    case gog, itch, epic, ea
+    case gog, itch, epic, ea, dlsite, jast
 
     var tab: LibraryStoreTab {
         switch self {
@@ -80,6 +80,8 @@ enum LibraryGridStore: String, CaseIterable {
         case .itch: return .itch
         case .epic: return .epic
         case .ea: return .ea
+        case .dlsite: return .dlsite
+        case .jast: return .jast
         }
     }
 
@@ -89,6 +91,8 @@ enum LibraryGridStore: String, CaseIterable {
         case .itch: return ItchLibrary.enabled
         case .epic: return EpicLibrary.enabled
         case .ea: return EALibrary.enabled
+        case .dlsite: return DLsiteLibrary.enabled
+        case .jast: return JASTLibrary.enabled
         }
     }
 
@@ -125,6 +129,18 @@ enum LibraryGridStore: String, CaseIterable {
                                     mine: items.filter { $0.installed != nil || ea.downloads[$0.id] != nil }.count, all: items.count,
                                     hide: "madeiraLibraryHideEA", shown: "madeiraEAShowUninstalled")
         }
+        if DLsiteLibrary.enabled {
+            let dlsite = DLsiteLibrary.shared, items = DLsiteGamesRules.items(dlsite, search: search)
+            result[.dlsite] = signature(signedIn: dlsite.signedIn, refreshing: dlsite.refreshing, loaded: dlsite.libraryUpdated != nil,
+                                        mine: items.filter { $0.installed != nil || dlsite.downloads[$0.id] != nil }.count, all: items.count,
+                                        hide: "madeiraLibraryHideDLsite", shown: "madeiraDLsiteShowUninstalled")
+        }
+        if JASTLibrary.enabled {
+            let jast = JASTLibrary.shared, items = JASTGamesRules.items(jast, search: search)
+            result[.jast] = signature(signedIn: jast.signedIn, refreshing: jast.refreshing, loaded: jast.libraryUpdated != nil,
+                                      mine: items.filter { $0.installed != nil || jast.downloads[$0.id] != nil }.count, all: items.count,
+                                      hide: "madeiraLibraryHideJAST", shown: "madeiraJASTShowUninstalled")
+        }
         return result
     }
 }
@@ -143,6 +159,10 @@ enum LibraryGridStore: String, CaseIterable {
     @Published var epicSignIn = false
     @Published var eaGame: Game<String>?
     @Published var eaSignIn = false
+    @Published var dlsiteGame: Game<String>?
+    @Published var dlsiteSignIn = false
+    @Published var jastGame: Game<Int>?
+    @Published var jastSignIn = false
 }
 
 /// SteamGamesRules.items over the account's whole library, computed once per change of its inputs. A page build asks for it up
@@ -231,7 +251,8 @@ struct LibraryGridPageModel: Equatable {
             } else if !tab.shows(.other) {
                 // Another store's tab: no games you added.
             } else if LibraryModel.shared.entries.filter({ $0.desktop != true && $0.listedInLibrary && $0.steamAppID == nil && $0.epicAppName == nil
-                                                            && $0.gogProductID == nil && $0.itchGameID == nil && $0.eaOfferID == nil }).isEmpty {
+                                                            && $0.gogProductID == nil && $0.itchGameID == nil && $0.eaOfferID == nil
+                                                            && $0.dlsiteWorkID == nil && $0.jastGameID == nil }).isEmpty {
                 page.append(.fixed(.emptyLibrary), spacing: LibraryGridGeometry.blockSpacing)
             } else {
                 page.grid("others", inputs.others, spacing: LibraryGridGeometry.blockSpacing)
@@ -504,6 +525,8 @@ struct LibraryGridPage: View {
     @ObservedObject private var itch = ItchLibrary.shared
     @ObservedObject private var epic = EpicLibrary.shared
     @ObservedObject private var ea = EALibrary.shared
+    @ObservedObject private var dlsite = DLsiteLibrary.shared
+    @ObservedObject private var jast = JASTLibrary.shared
     @AppStorage("madeiraLibraryHideGOG") private var hideGOG = false
     @AppStorage("madeiraGOGShowUninstalled") private var showGOG = true
     @AppStorage("madeiraLibraryHideItch") private var hideItch = false
@@ -512,6 +535,10 @@ struct LibraryGridPage: View {
     @AppStorage("madeiraEpicShowUninstalled") private var showEpic = true
     @AppStorage("madeiraLibraryHideEA") private var hideEA = false
     @AppStorage("madeiraEAShowUninstalled") private var showEA = true
+    @AppStorage("madeiraLibraryHideDLsite") private var hideDLsite = false
+    @AppStorage("madeiraDLsiteShowUninstalled") private var showDLsite = true
+    @AppStorage("madeiraLibraryHideJAST") private var hideJAST = false
+    @AppStorage("madeiraJASTShowUninstalled") private var showJAST = true
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage("madeiraLibraryHideInstalled") private var hideInstalled = false
     @AppStorage("madeiraSteamShowUninstalled") private var showUninstalled = true
@@ -565,6 +592,8 @@ struct LibraryGridPage: View {
             .modifier(ItchSheets(open: open))
             .modifier(EpicSheets(open: open))
             .modifier(EASheets(open: open))
+            .modifier(DLsiteSheets(open: open))
+            .modifier(JASTSheets(open: open))
             .alert("Steam", isPresented: Binding(get: { steam.error != nil }, set: { if !$0 { steam.error = nil } })) {
                 Button("OK", role: .cancel) { steam.error = nil }
             } message: { Text(steam.error ?? "") }
@@ -613,6 +642,10 @@ struct LibraryGridPage: View {
             return AnyView(EpicGamesSection(search: search, layout: layout, width: width, open: open, inGrid: true))
         case .store(.ea, _):
             return AnyView(EAGamesSection(search: search, layout: layout, width: width, open: open, inGrid: true))
+        case .store(.dlsite, _):
+            return AnyView(DLsiteGamesSection(search: search, layout: layout, width: width, open: open, inGrid: true))
+        case .store(.jast, _):
+            return AnyView(JASTGamesSection(search: search, layout: layout, width: width, open: open, inGrid: true))
         }
     }
 }

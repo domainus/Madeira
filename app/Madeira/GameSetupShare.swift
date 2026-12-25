@@ -63,6 +63,7 @@ struct GameSetup {
         "id", "title", "relativePath", "bits", "coverFile", "steamID", "lastPlayed", "graphicsAPI",
         "folderBytes", "metadataChecked", "metadataRevision", "desktop", "steamAppID",
         "steamMetadataInstall", "gogProductID", "itchGameID", "epicAppName", "eaOfferID",
+        "dlsiteWorkID", "jastGameID",
         "config", "avx", "reportNVIDIA", "controlLayout", "workingDirectory", "liveLogs",
     ]
     /// Fields that only mean something for the same Steam game: its chosen program.

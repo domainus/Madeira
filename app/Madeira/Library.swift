@@ -323,6 +323,12 @@ struct LibraryEntry: Codable, Identifiable {
     /// licence, the EA app's environment and Madeira's stand-in for the EA app's
     /// local service (EALibrary.prepareLaunch).
     var eaOfferID: String?
+    /// A DLsite work (DLsiteLibrary.swift): its product id ("RJ01234567", "VJ...").
+    /// `relativePath` is then its program inside C:\DLsite.
+    var dlsiteWorkID: String?
+    /// A JAST USA game (JASTLibrary.swift): its game id. `relativePath` is then its
+    /// program inside C:\JAST.
+    var jastGameID: Int?
     /// An Epic game with an official way to start without anti-cheat
     /// (epicAntiCheatOffProgram): nil or true starts that program.
     /// The anti-cheat cannot run in Wine on iOS, so on is the default.
@@ -1167,7 +1173,9 @@ final class LibraryModel: ObservableObject {
             next.firstIndex(where: { entry.gogProductID != nil && $0.gogProductID == entry.gogProductID }) ??
             next.firstIndex(where: { entry.itchGameID != nil && $0.itchGameID == entry.itchGameID }) ??
             next.firstIndex(where: { entry.epicAppName != nil && $0.epicAppName == entry.epicAppName }) ??
-            next.firstIndex(where: { entry.eaOfferID != nil && $0.eaOfferID == entry.eaOfferID }) {
+            next.firstIndex(where: { entry.eaOfferID != nil && $0.eaOfferID == entry.eaOfferID }) ??
+            next.firstIndex(where: { entry.dlsiteWorkID != nil && $0.dlsiteWorkID == entry.dlsiteWorkID }) ??
+            next.firstIndex(where: { entry.jastGameID != nil && $0.jastGameID == entry.jastGameID }) {
             // A details sheet may predate an asynchronous metadata refresh.
             if (next[i].metadataChecked ?? .distantPast) > (entry.metadataChecked ?? .distantPast) {
                 entry.folderBytes = next[i].folderBytes; entry.graphicsAPI = next[i].graphicsAPI
@@ -1294,6 +1302,76 @@ final class LibraryModel: ObservableObject {
     func removeItch(gameID: Int) {
         guard entries.contains(where: { $0.itchGameID == gameID }) else { return }
         persist(entries.filter { $0.itchGameID != gameID })
+    }
+    /// A DLsite download finished (DLsiteLibrary): the work gets its library entry, or an
+    /// existing one follows the new program and keeps its title, artwork and settings.
+    @MainActor
+    func upsertDLsite(_ game: DLsiteInstalledGame, cover: URL?, setupFinished: Bool = false) async {
+        guard !readOnly else { return }
+        var entry = entries.first { $0.dlsiteWorkID == game.workID } ?? LibraryEntry(title: game.title, relativePath: game.programPath, bits: 0)
+        entry.dlsiteWorkID = game.workID
+        entry.relativePath = game.programPath
+        if game.setup != nil {
+            entry.launchMode = "desktop"; entry.startServices = true
+        } else if setupFinished {
+            entry.launchMode = nil; entry.startServices = nil
+        }
+        entry.folderBytes = game.installBytes
+        let program = Self.drive.appendingPathComponent(game.programPath)
+        if let inspected = await Task.detached(priority: .utility, operation: { try? LibraryModel.inspect(program) }).value {
+            entry.bits = inspected.bits
+            entry.graphicsAPI = inspected.graphicsAPI ?? entry.graphicsAPI
+        }
+        if entry.coverFile == nil, let cover, let jpeg = await Self.storeCover(cover) {
+            let dir = Self.documents.appendingPathComponent("madeira-art", isDirectory: true)
+            let name = entry.id.uuidString + ".jpg"
+            if (try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)) != nil,
+               (try? jpeg.write(to: dir.appendingPathComponent(name), options: .atomic)) != nil {
+                entry.coverFile = name
+            }
+        }
+        entry.metadataChecked = nil
+        save(entry)
+    }
+    /// A DLsite work was uninstalled: its entry goes with its files.
+    func removeDLsite(workID: String) {
+        guard entries.contains(where: { $0.dlsiteWorkID == workID }) else { return }
+        persist(entries.filter { $0.dlsiteWorkID != workID })
+    }
+    /// A JAST USA download finished (JASTLibrary): the game gets its library entry, or an
+    /// existing one follows the new program and keeps its title, artwork and settings.
+    @MainActor
+    func upsertJAST(_ game: JASTInstalledGame, cover: URL?, setupFinished: Bool = false) async {
+        guard !readOnly else { return }
+        var entry = entries.first { $0.jastGameID == game.gameID } ?? LibraryEntry(title: game.title, relativePath: game.programPath, bits: 0)
+        entry.jastGameID = game.gameID
+        entry.relativePath = game.programPath
+        if game.setup != nil {
+            entry.launchMode = "desktop"; entry.startServices = true
+        } else if setupFinished {
+            entry.launchMode = nil; entry.startServices = nil
+        }
+        entry.folderBytes = game.installBytes
+        let program = Self.drive.appendingPathComponent(game.programPath)
+        if let inspected = await Task.detached(priority: .utility, operation: { try? LibraryModel.inspect(program) }).value {
+            entry.bits = inspected.bits
+            entry.graphicsAPI = inspected.graphicsAPI ?? entry.graphicsAPI
+        }
+        if entry.coverFile == nil, let cover, let jpeg = await Self.storeCover(cover) {
+            let dir = Self.documents.appendingPathComponent("madeira-art", isDirectory: true)
+            let name = entry.id.uuidString + ".jpg"
+            if (try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)) != nil,
+               (try? jpeg.write(to: dir.appendingPathComponent(name), options: .atomic)) != nil {
+                entry.coverFile = name
+            }
+        }
+        entry.metadataChecked = nil
+        save(entry)
+    }
+    /// A JAST USA game was uninstalled: its entry goes with its files.
+    func removeJAST(gameID: Int) {
+        guard entries.contains(where: { $0.jastGameID == gameID }) else { return }
+        persist(entries.filter { $0.jastGameID != gameID })
     }
     /// An EA download finished (EALibrary): the game gets its library entry, or an
     /// existing one follows the new build's program and keeps its title, artwork and
@@ -2955,7 +3033,7 @@ struct LibrarySectionHeader<Trailing: View>: View {
 /// Games, EA app) or All of them. Only the sections the page would show get a tab, and with
 /// fewer than two there are none. env.MADEIRA_LIBRARY_TABS = 0: no tabs, every section on one page.
 enum LibraryStoreTab: String, CaseIterable, Identifiable {
-    case all, steam, other, gog, itch, epic, ea
+    case all, steam, other, gog, itch, epic, ea, dlsite, jast
     var id: String { rawValue }
     static let key = "madeiraLibraryStoreTab"
     static var enabled: Bool { MadeiraConfig.flag("MADEIRA_LIBRARY_TABS") }
@@ -2970,6 +3048,8 @@ enum LibraryStoreTab: String, CaseIterable, Identifiable {
         case .itch: return "itch.io"
         case .epic: return "Epic"
         case .ea: return "EA"
+        case .dlsite: return "DLsite"
+        case .jast: return "JAST USA"
         }
     }
 
@@ -2984,6 +3064,8 @@ enum LibraryStoreTab: String, CaseIterable, Identifiable {
         if ItchLibrary.enabled { tabs.append(.itch) }
         if EpicLibrary.enabled { tabs.append(.epic) }
         if EALibrary.enabled { tabs.append(.ea) }
+        if DLsiteLibrary.enabled { tabs.append(.dlsite) }
+        if JASTLibrary.enabled { tabs.append(.jast) }
         return tabs.count < 2 ? [] : [.all] + tabs
     }
 
@@ -3351,7 +3433,7 @@ struct LibraryView: View {
     @ObservedObject private var steamLibrary = SteamOwnedLibrary.shared
     private var entries: [LibraryEntry] {
         // Steam games are listed in their own section (SteamGames.swift).
-        let visible = model.entries.filter { $0.desktop != true && $0.listedInLibrary && $0.steamAppID == nil && $0.epicAppName == nil && $0.gogProductID == nil && $0.itchGameID == nil && $0.eaOfferID == nil && (search.isEmpty || $0.title.localizedCaseInsensitiveContains(search)) }
+        let visible = model.entries.filter { $0.desktop != true && $0.listedInLibrary && $0.steamAppID == nil && $0.epicAppName == nil && $0.gogProductID == nil && $0.itchGameID == nil && $0.eaOfferID == nil && $0.dlsiteWorkID == nil && $0.jastGameID == nil && (search.isEmpty || $0.title.localizedCaseInsensitiveContains(search)) }
         if sort == "added" { return visible.reversed() }
         return visible.sorted {
             if sort == "played", $0.lastPlayed != $1.lastPlayed { return ($0.lastPlayed ?? .distantPast) > ($1.lastPlayed ?? .distantPast) }
@@ -3556,6 +3638,12 @@ struct LibraryView: View {
             if EALibrary.enabled, settingsShow("EA", "EA app", "Origin", "sign in", "account") {
                 EASettingsSection(open: { settingsSheet = $0 })
             }
+            if DLsiteLibrary.enabled, settingsShow("DLsite", "dlsite", "RJ", "VJ", "sign in", "account") {
+                DLsiteSettingsSection(open: { settingsSheet = $0 })
+            }
+            if JASTLibrary.enabled, settingsShow("JAST", "JAST USA", "sign in", "account") {
+                JASTSettingsSection(open: { settingsSheet = $0 })
+            }
             if settingsShow(".NET", "Mono", "Wine Mono", "framework", "download") { WineMonoSettingsSection() }
             if VCRedistModel.enabled, settingsShow("Visual C++", "C++", "runtime", "redist", "vcredist", "download") { VCRedistSettingsSection() }
             if settingsShow("Gecko", "Wine Gecko", "web", "HTML", "Internet Explorer", "download") { WineGeckoSettingsSection() }
@@ -3611,6 +3699,8 @@ struct LibraryView: View {
             case .gogSignIn: GOGSignInView()
             case .epicSignIn: EpicSignInView()
             case .eaSignIn: EASignInView()
+            case .dlsiteSignIn: DLsiteSignInView()
+            case .jastSignIn: JASTSignInView()
             case .dock: MadeiraDockView(start: startDock)
             }
         }
@@ -3669,7 +3759,7 @@ struct LibraryView: View {
                     }
                 } else if !tab.shows(.other) {
                     EmptyView()
-                } else if model.entries.filter({ $0.desktop != true && $0.listedInLibrary && $0.steamAppID == nil && $0.epicAppName == nil && $0.gogProductID == nil && $0.itchGameID == nil && $0.eaOfferID == nil }).isEmpty {
+                } else if model.entries.filter({ $0.desktop != true && $0.listedInLibrary && $0.steamAppID == nil && $0.epicAppName == nil && $0.gogProductID == nil && $0.itchGameID == nil && $0.eaOfferID == nil && $0.dlsiteWorkID == nil && $0.jastGameID == nil }).isEmpty {
                     ContentUnavailableView("Make yourself at home", systemImage: "gamecontroller", description: Text("Copy a game's folder into Madeira › wine › drive_c with the Files app, then tap + and choose its .exe."))
                 } else {
                     cells(entries, width: viewport.size.width)
@@ -3692,6 +3782,14 @@ struct LibraryView: View {
                 // Game details page, the others their download sheet.
                 if EALibrary.enabled && tab.shows(.ea) {
                     EAGamesSection(search: search, layout: layout, width: viewport.size.width, open: { selected = $0 })
+                }
+                // The account's DLsite games (DLsiteGames.swift), the same way.
+                if DLsiteLibrary.enabled && tab.shows(.dlsite) {
+                    DLsiteGamesSection(search: search, layout: layout, width: viewport.size.width, open: { selected = $0 })
+                }
+                // The account's JAST USA games (JASTGames.swift), the same way.
+                if JASTLibrary.enabled && tab.shows(.jast) {
+                    JASTGamesSection(search: search, layout: layout, width: viewport.size.width, open: { selected = $0 })
                 }
                 }
             }
@@ -4042,6 +4140,24 @@ struct LibraryDetail: View {
                 error = L("This itch.io game is no longer installed. Install it again from the itch.io section."); return
             }
         }
+        // A DLsite game starts once its files are complete (DLsiteLibrary).
+        if let work = entry.dlsiteWorkID {
+            if DLsiteLibrary.shared.downloads[work] != nil {
+                error = L("This game's download has not finished. Resume it and wait for it to complete before playing."); return
+            }
+            if DLsiteLibrary.shared.installed[work] == nil {
+                error = "This DLsite game is no longer installed. Install it again from the DLsite section."; return
+            }
+        }
+        // A JAST USA game starts once its files are complete (JASTLibrary).
+        if let game = entry.jastGameID {
+            if JASTLibrary.shared.downloads[game] != nil {
+                error = L("This game's download has not finished. Resume it and wait for it to complete before playing."); return
+            }
+            if JASTLibrary.shared.installed[game] == nil {
+                error = "This JAST USA game is no longer installed. Install it again from the JAST USA section."; return
+            }
+        }
         // An EA game starts once its files are complete and the account is signed in
         // (EALibrary.prepareLaunch gets its licence and the EA app's environment).
         if let offer = entry.eaOfferID {
@@ -4097,7 +4213,7 @@ struct LibraryDetail: View {
     }
     /// The pages the details page links to (iOS Settings style), each with its own Form.
     enum Page: Hashable {
-        case display, controls, launch, compatibility, steam, cloud, achievements, gog, itch, library, iniFiles, advanced
+        case display, controls, launch, compatibility, steam, cloud, achievements, gog, itch, dlsite, jast, library, iniFiles, advanced
         var title: String {
             switch self {
             case .display: return "Display"
@@ -4109,6 +4225,8 @@ struct LibraryDetail: View {
             case .workshop: return "Steam Workshop"
             case .gog: return "GOG"
             case .itch: return "itch.io"
+            case .dlsite: return "DLsite"
+            case .jast: return "JAST USA"
             case .achievements: return "Achievements"
             case .library: return "Library details"
             case .iniFiles: return "Settings files"
@@ -4126,6 +4244,8 @@ struct LibraryDetail: View {
             case .workshop: return "square.stack.3d.up"
             case .gog: return "bag"
             case .itch: return "bag"
+            case .dlsite: return "bag"
+            case .jast: return "bag"
             case .achievements: return "trophy"
             case .library: return "info.circle"
             case .iniFiles: return "doc.text"
@@ -4140,7 +4260,11 @@ struct LibraryDetail: View {
     /// or library details; a Steam game has its Steam pages.
     private var pageGroups: [[Page]] {
         let launch = entry.usesLaunchOptions || entry.desktop != true
-        let steam: [Page] = entry.steamAppID == nil ? (entry.gogProductID != nil ? [.gog] : entry.itchGameID != nil ? [.itch] : [])
+        let steam: [Page] = entry.steamAppID == nil
+            ? (entry.gogProductID != nil ? [.gog]
+               : entry.itchGameID != nil ? [.itch]
+               : entry.dlsiteWorkID != nil ? [.dlsite]
+               : entry.jastGameID != nil ? [.jast] : [])
             : (SteamOwnedLibrary.cloudEnabled ? [.steam, .cloud, .achievements] : [.steam, .achievements])
                 + (SteamOwnedLibrary.workshopEnabled && Self.showsWorkshop(entry.steamAppID) ? [.workshop] : [])
         let tuning: [Page] = launch ? [.display, .controls, .launch, .compatibility] : [.display, .controls, .compatibility]
@@ -4183,6 +4307,8 @@ struct LibraryDetail: View {
                 }
             case .gog: GOGEntrySection(entry: $entry) { leaving = true; dismiss() }
             case .itch: ItchEntrySection(entry: $entry) { leaving = true; dismiss() }
+            case .dlsite: DLsiteEntrySection(entry: $entry) { leaving = true; dismiss() }
+            case .jast: JASTEntrySection(entry: $entry) { leaving = true; dismiss() }
             case .achievements: if let appID = entry.steamAppID { SteamAchievementsSection(appID: appID) }
             case .library: libraryPage
             case .iniFiles: GameIniFilesSection(windowsPath: entry.windowsPath, gameFolder: iniGameFolder)
@@ -5051,7 +5177,7 @@ struct MadeiraCredit: View {
 /// MADEIRA_RUNTIME_SETTINGS=0 hides this section.
 /// A sheet opened from Settings; LibraryView presents it from the Form itself.
 enum SettingsSheet: String, Identifiable {
-    case allSettings, steamSignIn, gogSignIn, epicSignIn, eaSignIn, dock
+    case allSettings, steamSignIn, gogSignIn, epicSignIn, eaSignIn, dlsiteSignIn, jastSignIn, dock
     var id: String { rawValue }
 }
 

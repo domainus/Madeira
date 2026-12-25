@@ -40,6 +40,12 @@
 		A1006B05 /* SwiftEA/EADownloader.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2006B05 /* EADownloader.swift */; };
 		A1006B06 /* SwiftEA/EALicense.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2006B06 /* EALicense.swift */; };
 		A1006B07 /* SwiftEA/EAService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2006B07 /* EAService.swift */; };
+		A1006C01 /* DLsiteLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2006C01 /* DLsiteLibrary.swift */; };
+		A1006C02 /* DLsiteGames.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2006C02 /* DLsiteGames.swift */; };
+		A1006C03 /* SwiftDLsite/DLsiteAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2006C03 /* DLsiteAPI.swift */; };
+		A1006D01 /* JASTLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2006D01 /* JASTLibrary.swift */; };
+		A1006D02 /* JASTGames.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2006D02 /* JASTGames.swift */; };
+		A1006D03 /* SwiftJAST/JASTAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2006D03 /* JASTAPI.swift */; };
 		A1000900 /* LiquidMetal.metal in Sources */ = {isa = PBXBuildFile; fileRef = A2000900 /* LiquidMetal.metal */; };
 		A1000910 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A2000910 /* Assets.xcassets */; };
 		A1009C03 /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = A2009C03 /* Localizable.xcstrings */; };
@@ -318,6 +324,12 @@
 		A2006B05 /* EADownloader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SwiftEA/EADownloader.swift"; sourceTree = "<group>"; };
 		A2006B06 /* EALicense.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SwiftEA/EALicense.swift"; sourceTree = "<group>"; };
 		A2006B07 /* EAService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SwiftEA/EAService.swift"; sourceTree = "<group>"; };
+		A2006C01 /* DLsiteLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "DLsiteLibrary.swift"; sourceTree = "<group>"; };
+		A2006C02 /* DLsiteGames.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "DLsiteGames.swift"; sourceTree = "<group>"; };
+		A2006C03 /* DLsiteAPI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SwiftDLsite/DLsiteAPI.swift"; sourceTree = "<group>"; };
+		A2006D01 /* JASTLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "JASTLibrary.swift"; sourceTree = "<group>"; };
+		A2006D02 /* JASTGames.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "JASTGames.swift"; sourceTree = "<group>"; };
+		A2006D03 /* JASTAPI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SwiftJAST/JASTAPI.swift"; sourceTree = "<group>"; };
 		A2000900 /* LiquidMetal.metal */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.metal; path = "LiquidMetal.metal"; sourceTree = "<group>"; };
 		A2000910 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		A2009C03 /* Localizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Localizable.xcstrings; sourceTree = "<group>"; };
@@ -643,6 +655,12 @@
 				A2006B05 /* EADownloader.swift */,
 				A2006B06 /* EALicense.swift */,
 				A2006B07 /* EAService.swift */,
+				A2006C01 /* DLsiteLibrary.swift */,
+				A2006C02 /* DLsiteGames.swift */,
+				A2006C03 /* DLsiteAPI.swift */,
+				A2006D01 /* JASTLibrary.swift */,
+				A2006D02 /* JASTGames.swift */,
+				A2006D03 /* JASTAPI.swift */,
 				A2000900 /* LiquidMetal.metal */,
 				A2009C03 /* Localizable.xcstrings */,
 				A2000910 /* Assets.xcassets */,
@@ -1112,6 +1130,12 @@
 				A1006B05 /* SwiftEA/EADownloader.swift in Sources */,
 				A1006B06 /* SwiftEA/EALicense.swift in Sources */,
 				A1006B07 /* SwiftEA/EAService.swift in Sources */,
+				A1006C01 /* DLsiteLibrary.swift in Sources */,
+				A1006C02 /* DLsiteGames.swift in Sources */,
+				A1006C03 /* SwiftDLsite/DLsiteAPI.swift in Sources */,
+				A1006D01 /* JASTLibrary.swift in Sources */,
+				A1006D02 /* JASTGames.swift in Sources */,
+				A1006D03 /* SwiftJAST/JASTAPI.swift in Sources */,
 				A1000900 /* LiquidMetal.metal in Sources */,
 				A1000902 /* GlassSkin.swift in Sources */,
 				A1000903 /* LiquidMetalSkin.metal in Sources */,
