@@ -495,7 +495,8 @@ as in Jfishin's tree; the name is generic.
 | `Library/SteamLibraryFetcher.swift` | 351 | 251 | Jfishin, extended (licensed depots, shared metadata); the hidden-app report removed |
 | `Install/AppManifestWriter.swift` | 184 | 101 | Jfishin's record writer (176 lines, in a folder named DRM in his tree; it writes Steam's own `appmanifest` format and nothing else), extended by 125hz: installed depots, shared depots, `CheckGuid` |
 | `lzma_shim.c/.h` | 85 | n/a | Jfishin |
-| `zstd_edu.c/.h` | 2056 | n/a | Meta Platforms (BSD-3-Clause selected), with Jfishin's error-safe wrapper; 1,986 lines identical to his copy |
+| `zstddeclib.c` | 19957 | n/a | Meta Platforms (BSD-3-Clause selected): the decoder of the official zstd 1.5.7 release, unmodified; `THIRD-PARTY-NOTICES.md` says how it was generated |
+| `zstd_shim.c/.h` | 29 | n/a | Madeira contributors |
 | `chunk_zip.c/.h` | 73 | n/a | 125hz |
 | `SteamOwnedLibrary.swift` | 559 | n/a | 125hz; the model is adapted from the fork's account model around Jfishin's flows; `SteamConnectionGate` |
 | `SteamInstall.swift` | 101 | n/a | 125hz |
