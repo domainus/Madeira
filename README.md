@@ -118,7 +118,7 @@ prerequisites, timing and re-run notes.
 | Path | Contents |
 |---|---|
 | [`app/`](app) | The iOS app: SwiftUI front end, Wine bridge and bundled resources |
-| [`wine/`](https://github.com/willfaust/wine), [`FEX/`](https://github.com/willfaust/FEX), [`dxmt/`](https://github.com/willfaust/dxmt), [`madeira-dock/`](https://github.com/willfaust/madeira-dock) | Madeira's forks and the Steam client launcher (submodules) |
+| [`wine/`](https://github.com/willfaust/wine), [`FEX/`](https://github.com/domainus/FEX), [`dxmt/`](https://github.com/willfaust/dxmt), [`madeira-dock/`](https://github.com/willfaust/madeira-dock) | Madeira's forks and the Steam client launcher (submodules) |
 | [`madeira-d3d12/`](madeira-d3d12) | The native Direct3D 12 runtime |
 | [`build/`](build) | Build scripts and iOS-side sources, one folder per component |
 | [`tests/`](tests) | Host checks and x86, x86-64 and DXMT test programs |
@@ -155,7 +155,7 @@ are not all licensed the same way as their upstreams:
 | Component | License |
 |---|---|
 | [Wine fork](https://github.com/willfaust/wine) | LGPL-2.1-or-later, like upstream Wine |
-| [FEX-Emu fork](https://github.com/willfaust/FEX), [DXMT fork](https://github.com/willfaust/dxmt) | Upstream code stays MIT; Madeira's changes are GPL-3.0-or-later with the exception |
+| [FEX-Emu fork](https://github.com/domainus/FEX), [DXMT fork](https://github.com/willfaust/dxmt) | Upstream code stays MIT; Madeira's changes are GPL-3.0-or-later with the exception |
 | [rpmalloc fork](https://github.com/willfaust/rpmalloc) | Upstream code stays 0BSD; Madeira's changes are GPL-3.0-or-later with the exception |
 | [Madeira Dock](https://github.com/willfaust/madeira-dock) | GPL-3.0-or-later with the exception |
 
