@@ -644,6 +644,13 @@ static unsigned int send_request( const struct __server_request_info *req )
     }
     else
     {
+        /* A request that fits in the pipe (at most 64 KB) is written at once and the caller
+         * rings. A larger one would block on the full pipe before anything has rung, and wait
+         * for the server's periodic scan (10 ms) each time the pipe fills. So it goes in pieces
+         * of one pipe, each followed by a ring: a blocked write then always has bytes before it
+         * that the server has been told about. */
+        extern void ios_wineserver_ring( unsigned int tid );
+        const data_size_t pipe_size = 0x10000;
         data_size_t to_write = sizeof(req->u.req) + req->u.req.request_header.request_size;
         struct iovec vec[__SERVER_MAX_DATA+1];
         unsigned int i, j;
@@ -658,10 +665,24 @@ static unsigned int send_request( const struct __server_request_info *req )
 
         for (;;)
         {
-            ssize_t ret = writev( request_fd, vec, i + 1 );
+            ssize_t ret;
+
+            if (to_write <= pipe_size) ret = writev( request_fd, vec, i + 1 );
+            else
+            {
+                size_t left = pipe_size, len;
+
+                for (j = 0; vec[j].iov_len < left; j++) left -= vec[j].iov_len;
+                len = vec[j].iov_len;
+                vec[j].iov_len = left;
+                ret = writev( request_fd, vec, j + 1 );
+                vec[j].iov_len = len;
+            }
             if (ret == to_write) return STATUS_SUCCESS;
+            if (ret < 0 && errno == EINTR) continue;
             if (ret < 0) break;
             to_write -= ret;
+            ios_wineserver_ring( HandleToULong( NtCurrentTeb()->ClientId.UniqueThread ) );
             for (j = 0; j < i + 1; j++)
             {
                 if (ret >= vec[j].iov_len)
@@ -699,6 +720,7 @@ static unsigned int send_request( const struct __server_request_info *req )
  */
 static BOOL read_reply_data( void *buffer, size_t size )
 {
+    extern void ios_wineserver_ring( unsigned int tid );
     int ret;
 
     for (;;)
@@ -707,6 +729,8 @@ static BOOL read_reply_data( void *buffer, size_t size )
         {
             if (!(size -= ret)) return TRUE;
             buffer = (char *)buffer + ret;
+            /* the pipe has room again for the rest of a reply larger than it (ios_doorbell_poll_thread) */
+            ios_wineserver_ring( HandleToULong( NtCurrentTeb()->ClientId.UniqueThread ) );
             continue;
         }
         if (!ret) break;
@@ -844,6 +868,7 @@ static BOOL ios_read_reply_paged( uintptr_t dst, size_t size, BOOL *fault )
  * the destination could not be written. req is the request code, for the log only. */
 static BOOL ios_read_reply_guest( void *buffer, size_t size, int req, BOOL *fault )
 {
+    extern void ios_wineserver_ring( unsigned int tid );
     static unsigned int alias_logs, efault_logs;
     uintptr_t dst = (uintptr_t)buffer, page, end = dst + size;
     ssize_t ret;
@@ -863,6 +888,7 @@ static BOOL ios_read_reply_guest( void *buffer, size_t size, int req, BOOL *faul
         {
             dst += ret;
             size -= ret;
+            if (size) ios_wineserver_ring( HandleToULong( NtCurrentTeb()->ClientId.UniqueThread ) );   /* as in read_reply_data */
             continue;
         }
         if (ret < 0 && errno == EINTR) continue;
