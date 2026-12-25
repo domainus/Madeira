@@ -706,7 +706,8 @@ pipe:
 #endif
 
 /* madeira-bcd doorbell (fd_ios.c ios_srv_bell): read the request fd of thread
- * `tid` the way a POLLIN on it would; 1 when a request is still partly unread */
+ * `tid` the way a POLLIN on it would; 1 when a request is still partly unread.
+ * A thread that is still reading a reply larger than its pipe rings for the rest. */
 int ios_doorbell_poll_thread( unsigned int tid )
 {
     extern void ios_fd_poll_in( struct fd *fd );
@@ -718,7 +719,8 @@ int ios_doorbell_poll_thread( unsigned int tid )
         clear_error();
         return 0;
     }
-    if (thread->request_fd)
+    if (thread->reply_fd && thread->reply_towrite) write_reply( thread );
+    else if (thread->request_fd)
     {
         ios_fd_poll_in( thread->request_fd );
         again = thread->request_fd && thread->req_toread;
