@@ -42,6 +42,20 @@ development identity.
 The current native DXMT build targets iOS 18.0, so the packaged application
 also uses iOS 18.0 as its effective deployment target.
 
+## Choose the FEX source
+
+FEX comes from this project's fork, `domainus/FEX`. To build with the original
+Madeira fork instead:
+
+```sh
+./tools/select-fex.sh willfaust   # `domainus` switches back; no argument shows the current source
+```
+
+The script moves the FEX submodule to the newest `ios-port-2607` commit of that
+repository, checks that `build/fex-patches/` still applies, and stages the change.
+A local build uses it at once. Commit `.gitmodules` and `FEX` before a CI or
+release build, because the build records and cache keys use the committed pin.
+
 ## Re-running the build
 
 Toolchains and expensive native build outputs are cached under their existing
