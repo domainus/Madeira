@@ -185,7 +185,8 @@ enum DockGameSession {
     static func decide(prefix: URL, gameConfig: String?, thirdPartyInstalls: Int = 0) -> Decision {
         let mode = configuredMode(gameConfig: gameConfig)
         guard mode == .auto else { return Decision(mode: mode, services: []) }
-        let text = (try? String(contentsOf: prefix.appendingPathComponent("system.reg"), encoding: .utf8)) ?? ""
+        let text = RegistryText.sections(of: prefix.appendingPathComponent("system.reg"),
+                                         startingWith: [#"[System\\CurrentControlSet\\Services\\"#]) ?? ""
         return Decision(mode: mode, services: foreignAutoStartServices(systemReg: text), installs: max(0, thirdPartyInstalls))
     }
 

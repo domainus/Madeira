@@ -70,6 +70,7 @@
 		A1000E04 /* SwiftEpic/EpicFormats.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000E04 /* EpicFormats.swift */; };
 		A1000E05 /* SwiftEpic/EpicDownloader.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000E05 /* EpicDownloader.swift */; };
 		A1000715 /* DockGameSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000715 /* DockGameSession.swift */; };
+		A1006E06 /* RegistryText.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2006E06 /* RegistryText.swift */; };
 		A1000712 /* VCRedist.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000712 /* VCRedist.swift */; };
 		A1000713 /* CabinetReader.c in Sources */ = {isa = PBXBuildFile; fileRef = A2000713 /* CabinetReader.c */; };
 		A10007A1 /* SettingsPages.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20007A1 /* SettingsPages.swift */; };
@@ -360,6 +361,7 @@
 		A2000E04 /* EpicFormats.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SwiftEpic/EpicFormats.swift"; sourceTree = "<group>"; };
 		A2000E05 /* EpicDownloader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SwiftEpic/EpicDownloader.swift"; sourceTree = "<group>"; };
 		A2000715 /* DockGameSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "DockGameSession.swift"; sourceTree = "<group>"; };
+		A2006E06 /* RegistryText.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "RegistryText.swift"; sourceTree = "<group>"; };
 		A2000712 /* VCRedist.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "VCRedist.swift"; sourceTree = "<group>"; };
 		A2000713 /* CabinetReader.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = CabinetReader.c; sourceTree = "<group>"; };
 		A2000714 /* CabinetReader.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = CabinetReader.h; sourceTree = "<group>"; };
@@ -699,6 +701,7 @@
 				A2000E07 /* EpicCloudSaves.swift */,
 				A2000E06 /* EpicCloud.swift */,
 				A2000715 /* DockGameSession.swift */,
+				A2006E06 /* RegistryText.swift */,
 				A2000712 /* VCRedist.swift */,
 				A2000713 /* CabinetReader.c */,
 				A2000714 /* CabinetReader.h */,
@@ -1177,6 +1180,7 @@
 				A1000E07 /* EpicCloudSaves.swift in Sources */,
 				A1000E06 /* EpicCloud.swift in Sources */,
 				A1000715 /* DockGameSession.swift in Sources */,
+				A1006E06 /* RegistryText.swift in Sources */,
 				A1000712 /* VCRedist.swift in Sources */,
 				A1000713 /* CabinetReader.c in Sources */,
 				A10007A1 /* SettingsPages.swift in Sources */,
