@@ -220,7 +220,7 @@ enum ItchArchive {
             throw ItchArchiveError.damaged("inflate-init")
         }
         defer { inflateEnd(&stream) }
-        var out = [UInt8](repeating: 0, count: chunk)
+        var out = [UInt8](Data(count: chunk))   // `repeating:` fills byte by byte in a Debug build: 1.2 ms an entry
         var finished = false
         while !finished {
             try Task.checkCancellation()

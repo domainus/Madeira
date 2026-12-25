@@ -601,9 +601,11 @@ final class DepotDownloader {
         report(state)
     }
 
-    /// Reads one file once, front to back in 16 MB blocks, and compares each
-    /// chunk (sorted by offset) with its SHA-1. A missing or short file fails
-    /// the chunks it cannot supply.
+    /// Reads one file once, front to back in blocks of up to 16 MB, and compares
+    /// each chunk (sorted by offset) with its SHA-1. A missing or short file fails
+    /// the chunks it cannot supply. An interrupted download leaves holes, because
+    /// `prepare` sizes files first: a chunk inside one is read only if its SHA-1
+    /// is that of zeros, so nothing passes without being read.
     private nonisolated static func checkFile(_ path: String, chunks: [DepotManifest.ChunkEntry]) throws -> [Bool] {
         var results = [Bool](repeating: false, count: chunks.count)
         let fd = open(path, O_RDONLY)
@@ -611,22 +613,49 @@ final class DepotDownloader {
         defer { close(fd) }
         _ = fcntl(fd, F_NOCACHE, 1)
         _ = fcntl(fd, F_RDAHEAD, 1)
-        let blockSize = 16 << 20
-        var block = [UInt8](repeating: 0, count: blockSize)
+        var info = stat()
+        guard fstat(fd, &info) == 0 else { return results }
+        let blockSize = Int(min(info.st_size, 16 << 20))
+        // Not `[UInt8](repeating:count:)`: a Debug build (what ships) fills that
+        // one byte at a time, which for 16 MB costs about 20 ms a file.
+        let block = UnsafeMutableRawPointer.allocate(byteCount: blockSize, alignment: 16)
+        defer { block.deallocate() }
         var blockStart: UInt64 = 0, blockLength = 0
         var digest = [UInt8](repeating: 0, count: Int(CC_SHA1_DIGEST_LENGTH))
+        // Only a file with fewer bytes on disk than its length can have holes. A
+        // compressed or not yet downloaded (dataless) one is short without them.
+        // Only APFS is trusted to say where they are; elsewhere everything is read.
+        var volume = statfs()
+        var mayHaveHoles = Int64(info.st_blocks) * 512 < Int64(info.st_size)
+            && info.st_flags & UInt32(UF_COMPRESSED | SF_DATALESS) == 0
+            && fstatfs(fd, &volume) == 0
+            && withUnsafeBytes(of: volume.f_fstypename) { $0.starts(with: "apfs\0".utf8) }
+        var dataStart: UInt64 = 0   // no data between the last chunk asked about and here
+        var zeroSHA: [Int: Data] = [:]
         for (i, chunk) in chunks.enumerated() {
             if i % 16 == 0 { try Task.checkCancellation() }
             let length = Int(chunk.uncompressedSize)
             guard chunk.sha.count == Int(CC_SHA1_DIGEST_LENGTH), length > 0, length <= blockSize else { continue }
+            if mayHaveHoles {
+                if chunk.offset >= dataStart {
+                    let next = lseek(fd, off_t(chunk.offset), SEEK_DATA)
+                    if next >= 0 { dataStart = UInt64(next) }
+                    else if errno == ENXIO { dataStart = .max }   // no data up to the end
+                    else { mayHaveHoles = false; dataStart = 0 }   // no answer: read it all
+                }
+                if chunk.offset + UInt64(length) <= dataStart {
+                    let zeros = zeroSHA[length] ?? sha1(Data(count: length))
+                    zeroSHA[length] = zeros
+                    if chunk.sha != zeros { continue }
+                }
+            }
             // Refill when this chunk is not wholly inside the block.
             if chunk.offset < blockStart || chunk.offset + UInt64(length) > blockStart + UInt64(blockLength) {
                 blockStart = chunk.offset
-                blockLength = block.withUnsafeMutableBytes { max(0, pread(fd, $0.baseAddress, blockSize, off_t(chunk.offset))) }
+                blockLength = max(0, pread(fd, block, blockSize, off_t(chunk.offset)))
                 if blockLength < length { continue }
             }
-            let start = Int(chunk.offset - blockStart)
-            block.withUnsafeBytes { raw in _ = CC_SHA1(raw.baseAddress! + start, CC_LONG(length), &digest) }
+            _ = CC_SHA1(block + Int(chunk.offset - blockStart), CC_LONG(length), &digest)
             results[i] = Data(digest) == chunk.sha
         }
         return results
