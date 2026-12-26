@@ -175,7 +175,8 @@ enum DLsiteSetup {
             defer { try? input.close() }
             while true {
                 try Task.checkCancellation()
-                let data = try input.read(upToCount: chunk) ?? Data()
+                // FileHandle's reads are autoreleased: without a pool the whole archive stays in memory.
+                let data = try autoreleasepool { try input.read(upToCount: chunk) } ?? Data()
                 if data.isEmpty { break }
                 try output.write(contentsOf: data)
             }
