@@ -1908,7 +1908,7 @@ struct mad_cmd {
         struct { struct mad_resource *res; UINT64 off; enum WMTIndexType type; } ib;
         struct { UINT slot; struct mad_resource *res; UINT64 off; UINT stride; } vb;
         struct { struct mad_resource *rt[8]; UINT n; struct mad_resource *depth; struct mad_rtvp v[8], dv; } rts;   /* ml925: + sub-views */
-        struct { struct mad_resource *res[8]; UINT n; UINT all; UINT8 cls[8]; UINT8 cls_noref; } barrier;   /* ml1116: transitioned resources; all = UAV/aliasing/overflow; ml1137: state classes (BC_*) */
+        struct { struct mad_resource *res[8]; UINT n; UINT all; UINT8 cls[8]; UINT8 cls_noref, alias; } barrier;   /* ml1116: transitioned resources; all = UAV/aliasing/overflow; ml1137: state classes (BC_*); alias: an aliasing barrier is among them */
         struct { struct mad_resource *res; float rgba[4]; float depth; UINT8 stencil; UINT8 flags; struct mad_rtvp v;
                  UINT nrect, rect_at; } clear;   /* ml904: flags = D3D12_CLEAR_FLAGS; ml925: v = the view cleared; madeira-bcd clear-rects: rectangles in cdata */
         struct { UINT vcount, icount, vstart, istart; } draw;
@@ -2366,6 +2366,21 @@ static void exec_note_write(struct mad_exec *e, struct mad_resource *r) {   /* m
  *    Present blit waits for it too. */
 enum { F6_RENDER, F6_BLIT, F6_COMPUTE };
 static int g_f6_compute_open = -1;
+/* The full chain (fence-chain = 1 and 5) keeps an open compute encoder open at
+ * a barrier too (madeira.cfg compute-open = 0 closes it, as before):
+ *  - it waited for the device fence when it began, so all earlier work is done;
+ *  - its dispatches run one after another (MTLDispatchTypeSerial): each sees
+ *    what the ones before it wrote, through any view, indirect arguments
+ *    included. A new encoder would order them no better;
+ *  - a pass, a copy or the list's end closes it and passes the fence on, so
+ *    whatever a barrier separates from non-compute work still waits.
+ * An aliasing barrier still closes it: the same memory becomes another
+ * resource there. So do records ind-count copies when the encoder ends. */
+static int g_compute_open = -1;
+static int mad_barrier_keeps_compute(const struct mad_exec *e, const struct mad_cmd *c) {
+    if (g_compute_open < 0) g_compute_open = mad_cfg_int_pe("compute-open", 1) ? 1 : 0;
+    return g_compute_open && e->cenc && (e->mode == 1 || e->mode == 5) && !c->u.barrier.alias && !e->nic;
+}
 union f6_op { struct wmtcmd_render_fence_op r; struct wmtcmd_blit_fence_op b; struct wmtcmd_compute_fence_op c; };
 static obj_handle_t f6_fence(struct mad_queue *q, unsigned idx) {
     if (!q->f6_pool[idx]) q->f6_pool[idx] = MTLDevice_newFence(q->device->mtl_device);
@@ -10662,6 +10677,7 @@ static void mad_exec_list(struct mad_queue *q, struct mad_list *l, obj_handle_t 
                     for (wi = 0; wi < e.nwr; wi++) if (e.wr[wi] == c->u.barrier.res[bi]) { hit = 1; break; }
                 if (hit) e.fence_needed = 1;
             } else e.fence_needed = 1;   /* ml1111 */
+            if (mad_barrier_keeps_compute(&e, c)) break;
             if (e.cenc || e.benc || (g_barrier_render && e.renc)) { if (e.renc) InterlockedIncrement(&g_barrier_renc_closed); exec_end(&e); }
             break;
         case MC_QUERY_BEGIN: exec_query_begin(&e, c); break;     /* ml1088 */
@@ -20560,7 +20576,7 @@ static void STDMETHODCALLTYPE list_ResourceBarrier(ID3D12GraphicsCommandList *Th
         } else if (b[i].Type == D3D12_RESOURCE_BARRIER_TYPE_UAV) {
             r = (struct mad_resource *)b[i].UAV.pResource;
             cls = BC_RAW_UAV;   /* UAV accesses happen only in compute and render encoders */
-        }
+        } else c->u.barrier.alias = 1;
         if (!r) {
             c->u.barrier.all = 1;
             if (c->u.barrier.cls_noref == BC_NONE || cls > c->u.barrier.cls_noref) c->u.barrier.cls_noref = cls;

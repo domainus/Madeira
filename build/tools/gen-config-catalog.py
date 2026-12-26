@@ -219,6 +219,12 @@ OVERLAY = {
                         "draw before it; a buffer bound again with only a new offset is sent as an offset. Every draw "
                         "still runs with exactly the state it set (about half of a Horizon Zero Dawn draw's Metal "
                         "calls were such repeats). 0: every draw sends all of it, as before. Read once per game start."},
+    "compute-open": {"category": "Direct3D 12", "title": "Keep a compute encoder open across resource barriers",
+                "kind": "bool", "default": "1",
+                "note": "Default on. With fence-chain 1 or 5 a barrier between two dispatches no longer ends the Metal "
+                        "encoder: its dispatches already run one after another and see each other's writes. Matters in "
+                        "games with many compute passes. An aliasing barrier still ends it. 0: every barrier does, as "
+                        "before (for telling a regression apart on the device). Read once per game start."},
     "use-once": {"category": "Direct3D 12", "title": "Declare viewed textures once per encoder, not per draw",
                 "kind": "bool", "default": "1",
                 "note": "Default on. A Metal encoder is told once which textures and root resources its draws may use, "
