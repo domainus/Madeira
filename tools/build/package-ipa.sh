@@ -29,6 +29,10 @@ python3 "$ROOT/tools/build/runtime-components.py" verify all
 rm -rf "$DERIVED" "$DIST/Payload"
 mkdir -p "$DIST"
 
+version_args=()
+[[ -n "${MARKETING_VERSION:-}" ]] && version_args+=("MARKETING_VERSION=$MARKETING_VERSION")
+[[ -n "${CURRENT_PROJECT_VERSION:-}" ]] && version_args+=("CURRENT_PROJECT_VERSION=$CURRENT_PROJECT_VERSION")
+
 xcodebuild \
   -project "$ROOT/app/Madeira.xcodeproj" \
   -scheme Madeira \
@@ -40,6 +44,7 @@ xcodebuild \
   CODE_SIGNING_ALLOWED=NO \
   CODE_SIGNING_REQUIRED=NO \
   CODE_SIGN_IDENTITY='' \
+  "${version_args[@]}" \
   build 2>&1 | tee "$DIST/xcodebuild.log"
 # The full log is kept for tools/nyxian/make-kit.py (it reads the compile and link commands).
 
