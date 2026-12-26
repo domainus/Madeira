@@ -16,14 +16,23 @@
       "localizedDescription": "Windows games on iPhone and iPad. Fork source: github.com/domainus/Madeira (earlier releases: github.com/willfaust/Madeira and github.com/camhoc/Madeira)",
       "iconURL": "https://raw.githubusercontent.com/domainus/Madeira/main/app/Madeira/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png",
       "tintColor": "#E8772E",
-      "version": "0.3.7",
-      "buildVersion": "307",
+      "version": "0.3.8",
+      "buildVersion": "308",
       "versionDate": "2026-12-25",
-      "versionDescription": "Madeira 0.3.7 Nightly (domainus fork)\n\nNew since 0.3.6:\n- DLsite and JAST USA game stores with sign-in, library sync, and downloads\n- Unifideck-compatible iroh peer-to-peer save sync\n- Run Windows .exe patch installers (such as Kagura Games patches) inside a game's prefix\n- App-wide QA polish and Swift warning cleanup\n- 12 performance wins (10WH #5, #6, #8-#17): 40x faster startup & Steam Play prep, 11x NEON BC texture decode, 98-163x faster large wineserver requests, 100-145x faster Steam repair/resume with 8x less RAM, 231x faster thread-exit wait, 23-26x faster log scan, 7.8-21.5x faster D3D12 frames, opt-in FEX block cache, 3.5-15x faster EA downloads, fault-free 32-bit Unity Mono RWX, 20-21x faster zstd 1.5.7 unpack, and 5.9-24.2x faster DXMT D3D11 dynamic buffer renames",
-      "downloadURL": "https://github.com/domainus/Madeira/releases/download/v0.3.7-nightly/Madeira-0.3.7-nightly.ipa",
-      "size": 230095373,
+      "versionDescription": "Madeira 0.3.8 Nightly (domainus fork)\n\nNew since 0.3.7 Nightly (PRs #18-#31):\n- D3D9 per-draw vertex range uploads (120x at 1 MB / up to 313x at 4 MB)\n- D3D12 DXBC argument table reuse (12.6x whole frame / 15.2x submit on indirect replays)\n- D3D12 serial compute encoders kept open across non-aliasing barriers (4.9x GPU / 6.6x CPU)\n- D3D12 in-memory shader stage memo for faster pipeline creation (5.1x / 10x multi-thread)\n- Winios instant GDI window updates without accidental 0.25 s cross-fade (16 -> 1 frame)\n- Faster game launch by skipping unchanged DLL farm symlinks (8.9x-10.5x)\n- Wine ntdll dircache_created verified by APFS counters (23x-102x in large folders)\n- ClipCursor client fast path and MADEIRA_SRV_DIRECT freeze fixes\n- Steam library delta refresh (10x faster wall time, 13x less data) & download redraw isolation (9x-130x less CPU)\n- Epic, GOG & EA interrupted download resume (fixes EA drops, avoids re-downloading chunks)\n- Low-memory store repair & archive extraction (259-516 MB -> 4-7 MB peak RAM) and faster GOG/Epic library loads",
+      "downloadURL": "https://github.com/domainus/Madeira/releases/download/v0.3.8-nightly/Madeira-0.3.8-nightly.ipa",
+      "size": 230264235,
       "minOSVersion": "18.0",
       "versions": [
+        {
+          "version": "0.3.8",
+          "buildVersion": "308",
+          "date": "2026-12-25",
+          "localizedDescription": "Madeira 0.3.8 Nightly (domainus fork)\n\nNew since 0.3.7 Nightly (PRs #18-#31):\n- D3D9 per-draw vertex range uploads (120x at 1 MB / up to 313x at 4 MB)\n- D3D12 DXBC argument table reuse (12.6x whole frame / 15.2x submit on indirect replays)\n- D3D12 serial compute encoders kept open across non-aliasing barriers (4.9x GPU / 6.6x CPU)\n- D3D12 in-memory shader stage memo for faster pipeline creation (5.1x / 10x multi-thread)\n- Winios instant GDI window updates without accidental 0.25 s cross-fade (16 -> 1 frame)\n- Faster game launch by skipping unchanged DLL farm symlinks (8.9x-10.5x)\n- Wine ntdll dircache_created verified by APFS counters (23x-102x in large folders)\n- ClipCursor client fast path and MADEIRA_SRV_DIRECT freeze fixes\n- Steam library delta refresh (10x faster wall time, 13x less data) & download redraw isolation (9x-130x less CPU)\n- Epic, GOG & EA interrupted download resume (fixes EA drops, avoids re-downloading chunks)\n- Low-memory store repair & archive extraction (259-516 MB -> 4-7 MB peak RAM) and faster GOG/Epic library loads",
+          "downloadURL": "https://github.com/domainus/Madeira/releases/download/v0.3.8-nightly/Madeira-0.3.8-nightly.ipa",
+          "size": 230264235,
+          "minOSVersion": "18.0"
+        },
         {
           "version": "0.3.7",
           "buildVersion": "307",
