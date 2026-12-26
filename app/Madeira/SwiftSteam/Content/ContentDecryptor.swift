@@ -187,10 +187,9 @@ struct ContentDecryptor {
     /// 'zsv' footer (15 bytes).
     private static func decompressVZstd(_ data: Data, expectedSize: Int) throws -> Data {
         let zstdData = data[8..<(data.count - 15)]
-        // The capacity comes from the manifest's cb_original. The decoder's own
-        // frame-size query runs outside its error-safe wrapper and exits the
-        // process on a malformed header, so it is not used; an undersized buffer
-        // is reported as an error by the wrapper.
+        // The capacity comes from the manifest's cb_original, not from the
+        // frame's own (untrusted) size field; a frame that needs more is
+        // reported as an error.
         guard expectedSize > 0, expectedSize <= maximumChunkBytes else {
             throw SteamError.decompressionFailed
         }
@@ -202,7 +201,7 @@ struct ContentDecryptor {
                                      inPtr.baseAddress!, zstdData.count)
             }
         }
-        // The wrapper returns (size_t)-1 on error, which Swift imports as -1.
+        // The shim returns (size_t)-1 on error, which Swift imports as -1.
         guard produced >= 0, produced <= capacity else {
             throw SteamError.decompressionFailed
         }

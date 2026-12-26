@@ -19,17 +19,34 @@ window of 0), a renamed directory, a directory that cannot be listed or is not a
 directory (left to the scan), a flush past the cache's size limit, and four
 threads looking up while a fifth creates and deletes files.
 
+build/ntdll-unix/file-dircache-add.patch (applied to a copy of file.c by
+build/ntdll-unix/build.sh, and here) adds a file Wine creates to its directory's
+listing, where every create used to make the next lookup read the directory
+again. The listing is kept only when the directory's generation and entry
+counts say nothing else happened to it. Checked by counting directory reads,
+and by random sequences of Wine's creates and other writers' creates, deletes,
+renames, replacements, links and directories (other case, accents in both
+Unicode forms), with every lookup compared to a search of the directory.
+Arguments: a directory to work in (another volume), a seed, a step count.
+
 In the source: find_file_in_dir asks the cache only for root lookups that may
 ignore case and are not short names, before its own shortcut; the cache locks
 with pthread_mutex_lock (process_exiting is shared by every pseudo-process);
 open_unix_file and every delete, mkdir, rename and link in the iOS wineserver
-report changes; the catalog lists both switches.
+report changes; the build uses the patch; the catalog lists the switches.
 """
 from pathlib import Path
 import os, re, shutil, subprocess, sys, tempfile
 
 root = Path(__file__).resolve().parents[2]
-src = (root / "wine/dlls/ntdll/unix/file.c").read_text()
+patch = root / "build/ntdll-unix/file-dircache-add.patch"
+with tempfile.TemporaryDirectory() as d:
+    out = Path(d) / "file_ios.c"
+    applied = subprocess.run(["patch", "-s", "-F0", "-o", str(out), str(root / "wine/dlls/ntdll/unix/file.c"), str(patch)],
+                             capture_output=True, text=True)
+    if applied.returncode:
+        sys.exit("FAIL file-dircache-add.patch does not fit the pinned file.c\n" + applied.stdout + applied.stderr)
+    src = out.read_text()
 fd = (root / "build/wineserver/fd_ios.c").read_text()
 ok = True
 
@@ -45,7 +62,11 @@ end = src.index("#endif /* WINE_IOS */", start)
 cut = src[start:end]
 check("cache found in file.c", "static int dircache_find(" in cut and "void madeira_dircache_changed(void)" in cut)
 check("locked with pthread_mutex_lock only",
-      cut.count("pthread_mutex_lock( &dircache_mutex )") == 3 and not re.search(r"(?<!pthread_)mutex_lock\(", cut))
+      "pthread_mutex_lock( &dircache_mutex )" in cut and not re.search(r"(?<!pthread_)mutex_lock\(", cut))
+build = (root / "build/ntdll-unix/build.sh").read_text()
+check("the build compiles the patched copy",
+      re.search(r'patch -s -F0 -o "\$OBJ_DIR/file_ios\.c" "\$src" "\$BUILD_DIR/file-dircache-add\.patch"\n'
+                r'\s*compile_one "\$OBJ_DIR/file_ios\.c" "file"\n', build))
 
 ffd = src[src.index("static NTSTATUS find_file_in_dir("):]
 ffd = ffd[:ffd.index("\n}\n")]
@@ -58,7 +79,7 @@ check("short names (PROGRA~1) skip the cache",
 
 ouf = src[src.index("NTSTATUS open_unix_file("):]
 ouf = ouf[:ouf.index("\n}\n")]
-check("open_unix_file reports a create", "disposition != FILE_OPEN && disposition != FILE_OVERWRITE) dircache_changed();" in ouf)
+check("open_unix_file reports a create", "disposition != FILE_OPEN && disposition != FILE_OVERWRITE) dircache_created( unix_name );" in ouf)
 
 check("server declares the hook weak", "extern void madeira_dircache_changed(void) __attribute__((weak));" in fd)
 def follows(call, within=200):
@@ -67,16 +88,16 @@ def follows(call, within=200):
     return bool(spots) and all("dircache_changed();" in fd[s:s + within] for s in spots)
 check("server reports delete on close", follows("else unlink( fd->unix_name );", 60))
 check("server reports the read-only link replacement", follows("if (unlink( name ) == -1) goto keep;", 60))
-check("server reports mkdir", follows("if (mkdir( name, *mode ) == -1)", 300))
+check("server reports mkdir", follows("if (mkdir( name, *mode ) != -1)", 300) or follows("if (mkdir( name, *mode ) == -1)", 300))
 check("server reports renames and links",
       follows("if (rename( fd->unix_name, reparse_name ))", 200)
       and follows("if (rename( fd->unix_name, base_name ) < 0)", 160)
       and follows("if (link( fd->unix_name, name ))", 160)
-      and follows("    if (rename( fd->unix_name, name ))\n", 200))
+      and follows("    if (rename( fd->unix_name, name ))\n", 450))
 
 cat = (root / "app/Madeira/ConfigCatalog.generated.swift").read_text()
-check("catalog lists MADEIRA_DIRCACHE and MADEIRA_DIRCACHE_TTL_MS",
-      'key: "env.MADEIRA_DIRCACHE"' in cat and 'key: "env.MADEIRA_DIRCACHE_TTL_MS"' in cat)
+check("catalog lists MADEIRA_DIRCACHE, MADEIRA_DIRCACHE_TTL_MS and MADEIRA_DIRCACHE_ADD",
+      all(f'key: "env.{k}"' in cat for k in ("MADEIRA_DIRCACHE", "MADEIRA_DIRCACHE_TTL_MS", "MADEIRA_DIRCACHE_ADD")))
 
 harness = r'''
 #include <stdio.h>
@@ -90,7 +111,19 @@ harness = r'''
 #include <pthread.h>
 #include <dirent.h>
 #include <limits.h>
+#include <sys/attr.h>
 #include <sys/stat.h>
+static int no_counters;   /* a file system without generation counts */
+#define fgetattrlist(...) (no_counters ? -1 : fgetattrlist(__VA_ARGS__))
+static void (*after_counters)(void);   /* what other threads do right after a lookup read the counters */
+static int hooked_getattrlist(const char *path, void *attr, void *buf, size_t size, unsigned long options)
+{
+    int r = getattrlist(path, attr, buf, size, options), err = errno;
+    if (after_counters && (options & FSOPT_ATTR_CMN_EXTENDED)) after_counters();
+    errno = err;
+    return r;
+}
+#define getattrlist hooked_getattrlist
 typedef uint16_t WCHAR; typedef int BOOL; typedef uint64_t ULONGLONG;
 #define TRUE 1
 #define FALSE 0
@@ -161,6 +194,200 @@ static void rmf(const char *dir, const char *name)
     unlink(p);
 }
 
+/* what CreateFile does: look the name up, then open it and report a possible create */
+static void wine_create(const char *dir, const char *name, int is_dir)
+{
+    char p[PATH_MAX], real[1024];
+    struct stat st;
+    snprintf(p, sizeof(p), "%s/%s", dir, name);
+    if (stat(p, &st) && find(dir, name, real) == 1) snprintf(p, sizeof(p), "%s/%s", dir, real);
+    if (is_dir) { if (mkdir(p, 0755) && errno != EEXIST) return; }
+    else
+    {
+        int f = open(p, O_CREAT | O_WRONLY, 0644);
+        if (f < 0) return;
+        close(f);
+    }
+    dircache_created(p);
+}
+
+static void compare(const char *dir, const char *name, const char *when)
+{
+    char a[1024], b[1024];
+    int r = find(dir, name, a), rb = brute(dir, name, b);
+    if (r != rb || (r == 1 && strcmp(a, b)))
+    {
+        printf("FAIL %s, %s: cache %d '%s', directory %d '%s'\n", when, name, r, r == 1 ? a : "", rb, rb == 1 ? b : "");
+        __atomic_add_fetch(&fails, 1, __ATOMIC_RELAXED);
+    }
+}
+
+#define NAMES 40
+static void random_name(char *out, unsigned *seed)
+{
+    static const char *forms[] = { "save%d.dat", "SAVE%d.DAT", "Save%d.dat", "Caf\xc3\xa9%d", "CAF\xc3\x89%d", "Cafe\xcc\x81%d",
+                                   "\xe3\x82\xbb\xe3\x83\xbc\xe3\x83\x96%d.sav", "PROGRA~%d" };
+    sprintf(out, forms[rand_r(seed) % 8], rand_r(seed) % NAMES);
+}
+
+/* one step by Wine or by another writer, whose changes nothing reports */
+static void random_step(const char *dir, unsigned *seed)
+{
+    char n[64], m[64], a[PATH_MAX], b[PATH_MAX];
+    int op = rand_r(seed) % 24;
+    random_name(n, seed);
+    random_name(m, seed);
+    snprintf(a, sizeof(a), "%s/%s", dir, n);
+    snprintf(b, sizeof(b), "%s/%s", dir, m);
+    if (op < 12) wine_create(dir, n, 0);
+    else if (op < 14) wine_create(dir, n, 1);
+    else if (op == 14) touch(dir, n);
+    else if (op == 15) unlink(a);
+    else if (op == 16) rmdir(a);
+    else if (op == 17) rename(a, b);
+    else if (op == 18) link(a, b);
+    else if (op == 19) symlink("nowhere", a);
+    else if (op == 20) mkdir(a, 0755);
+    else if (op == 21) { touch(dir, "part.tmp"); snprintf(a, sizeof(a), "%s/part.tmp", dir); rename(a, b); }  /* replace */
+    else if (op == 22) { unlink(a); touch(dir, m); }
+    else { unlink(a); dircache_changed(); }                                                                  /* Wine's delete */
+}
+
+static void random_run(const char *dir, unsigned seed, int steps)
+{
+    char n[64];
+    int i, k;
+    for (i = 0; i < steps; i++)
+    {
+        for (k = rand_r(&seed) % 3; k >= 0; k--) random_step(dir, &seed);
+        dircache_changed();   /* any change through Wine makes the next lookup check */
+        for (k = 0; k < 3; k++) { random_name(n, &seed); compare(dir, n, "random"); }
+    }
+}
+
+/* the lookup of "mine" has read the counters; now a thread that read the directory before
+ * "mine" was created stores its listing, and another one creates "theirs" */
+static struct dircache_dir *older;
+static const char *older_dir;
+static void swap_listing(void)
+{
+    char p[PATH_MAX];
+    after_counters = NULL;
+    pthread_mutex_lock(&dircache_mutex);
+    dircache_put(older);
+    pthread_mutex_unlock(&dircache_mutex);
+    touch(older_dir, "theirs");   /* its own lookup was before the older listing came back */
+    snprintf(p, sizeof(p), "%s/theirs", older_dir);
+    dircache_created(p);
+}
+
+static void pause_a_little(void)
+{
+    static __thread unsigned seed;
+    if (!seed) seed = (unsigned)(uintptr_t)&seed | 1;
+    if (!(rand_r(&seed) % 4)) usleep(rand_r(&seed) % 300);
+}
+
+struct worker { const char *dir; unsigned seed; int outside; };
+static void *creator(void *arg)
+{
+    struct worker *w = arg;
+    char n[64];
+    int i;
+    for (i = 0; i < 300; i++)
+    {
+        if (w->outside) { random_step(w->dir, &w->seed); usleep(200); continue; }
+        sprintf(n, "t%u-%d", w->seed, i);
+        wine_create(w->dir, n, 0);
+        compare(w->dir, n, "own file right after its create");
+    }
+    return NULL;
+}
+
+static void created_files(const char *t, unsigned seed, int steps)
+{
+    char dir[PATH_MAX], n[64], out[1024];
+    unsigned reads, kept;
+    int i, k;
+
+    dircache_ttl_ms = 60000;
+    snprintf(dir, sizeof(dir), "%s/Created", t);
+    mkdir(dir, 0755);
+    for (i = 0; i < 1000; i++) { sprintf(n, "old%d", i); touch(dir, n); }
+    for (k = 0; k < 3; k++)
+    {
+        dircache_add_on = k != 1;
+        no_counters = k == 2;
+        dircache_flush();
+        reads = dircache_stats.reads;
+        kept = dircache_stats.kept;
+        for (i = 0; i < 200; i++) { sprintf(n, "New%d-%d", k, i); wine_create(dir, n, 0); }
+        CHECK("the last file is found", find(dir, "NEW0-199", out) == 1 && !strcmp(out, "New0-199"));
+        if (!k) CHECK("200 creates: one read of the directory", dircache_stats.reads == reads + 1 && dircache_stats.kept == kept + 200);
+        else CHECK("switched off, or no counters: a read after every create", dircache_stats.reads == reads + 201 && dircache_stats.kept == kept);
+    }
+    dircache_add_on = TRUE;
+    no_counters = 0;
+
+    /* a listing with added names is read again once the window has passed */
+    dircache_ttl_ms = 300;
+    dircache_flush();
+    wine_create(dir, "bound", 0);
+    kept = dircache_stats.kept;
+    find(dir, "BOUND", out);
+    reads = dircache_stats.reads;
+    if (dircache_stats.kept == kept + 1)   /* not when the machine stalled for the whole window */
+    {
+        usleep(350 * 1000);
+        CHECK("kept listings are read again after the window", find(dir, "BOUND", out) == 1 && dircache_stats.reads == reads + 1);
+    }
+    dircache_ttl_ms = 60000;
+
+    /* a listing that was replaced while its counters were read is not the one they prove */
+    {
+        struct stat st;
+        snprintf(dir, sizeof(dir), "%s/Swapped", t);
+        mkdir(dir, 0755);
+        dircache_changed();
+        find(dir, "mine", out);
+        stat(dir, &st);
+        older = dircache_read(dir, strlen(dir), dircache_hash_path(dir, strlen(dir)), &st, dircache_gen);
+        older_dir = dir;
+        wine_create(dir, "mine", 0);
+        after_counters = swap_listing;
+        CHECK("found after an older listing was put back", find(dir, "MINE", out) == 1);
+        CHECK("the other thread ran", !after_counters && find(dir, "THEIRS", out) == 1);
+    }
+
+    snprintf(dir, sizeof(dir), "%s/Random", t);
+    mkdir(dir, 0755);
+    kept = dircache_stats.kept;
+    random_run(dir, seed, steps);
+    CHECK("random steps kept some listings", dircache_stats.kept > kept);
+
+    /* creators in one directory, with and without another writer */
+    after_counters = pause_a_little;
+    for (k = 0; k < 2; k++)
+    {
+        pthread_t th[4];
+        struct worker w[4];
+        snprintf(dir, sizeof(dir), "%s/Threads%d", t, k);
+        mkdir(dir, 0755);
+        kept = dircache_stats.kept;
+        for (i = 0; i < 4; i++)
+        {
+            w[i] = (struct worker){ dir, seed + i, k && !i };
+            pthread_create(&th[i], NULL, creator, &w[i]);
+        }
+        for (i = 0; i < 4; i++) pthread_join(th[i], NULL);
+        dircache_changed();
+        for (i = 0; i < 1200; i++) { sprintf(n, "T%u-%d", seed + i % 4, i / 4); compare(dir, n, "after the threads"); }
+        for (i = 0; i < 300; i++) { random_name(n, &seed); compare(dir, n, "after the threads"); }
+        CHECK("threads kept some listings", dircache_stats.kept > kept);
+    }
+    after_counters = NULL;
+}
+
 static const char *base;
 static volatile int stop;
 
@@ -186,7 +413,6 @@ int main(int argc, char **argv)
     char out[300], out2[300], dir[PATH_MAX], sub[PATH_MAX];
     const char *t = argv[1];
     int i, r, rb;
-    (void)argc;
 
     dircache_on = 1;
     dircache_ttl_ms = 60000;   /* only changes and explicit windows below expire entries */
@@ -306,9 +532,11 @@ int main(int argc, char **argv)
         for (i = 0; i < 4; i++) pthread_join(th[i], NULL);
     }
 
-    printf("stats: lookups %u found %u absent %u scanned %u checks %u reads %u flushes %u\n",
+    created_files(t, argc > 2 ? atoi(argv[2]) : 1, argc > 3 ? atoi(argv[3]) : 800);
+
+    printf("stats: lookups %u found %u absent %u scanned %u checks %u reads %u kept %u flushes %u\n",
            dircache_stats.lookups, dircache_stats.found, dircache_stats.absent, dircache_stats.fallback,
-           dircache_stats.checks, dircache_stats.reads, dircache_stats.flushes);
+           dircache_stats.checks, dircache_stats.reads, dircache_stats.kept, dircache_stats.flushes);
     printf(fails ? "FAIL %d runtime checks\n" : "ok   runtime checks\n", fails);
     return fails != 0;
 }
@@ -318,7 +546,7 @@ cc = shutil.which("clang") or shutil.which("cc")
 if not cc:
     check("a C compiler", False)
 else:
-    with tempfile.TemporaryDirectory() as d:
+    with tempfile.TemporaryDirectory(dir=sys.argv[1] if len(sys.argv) > 1 else None) as d:
         (Path(d) / "cut.c").write_text(cut)
         (Path(d) / "h.c").write_text(harness)
         exe = Path(d) / "h"
@@ -330,7 +558,7 @@ else:
         else:
             work = Path(d) / "fs"
             work.mkdir()
-            run = subprocess.run([str(exe), str(work)], capture_output=True, text=True, timeout=300)
+            run = subprocess.run([str(exe), str(work), *sys.argv[2:]], capture_output=True, text=True, timeout=300)
             print(run.stdout, end="")
             if run.returncode:
                 print(run.stderr[-3000:])

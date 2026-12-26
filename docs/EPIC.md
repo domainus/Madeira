@@ -23,7 +23,10 @@ work follows [Legendary](https://github.com/derrod/legendary).
 
 Sign in under Settings > Epic Games. Madeira exchanges an authorization code
 from Epic's sign-in page. Tokens stay in the Keychain. The game list uses the
-account's Windows assets. Epic checks ownership when it serves a build.
+account's Windows assets. Assets the catalog calls no game (DLC, add-ons,
+engines) are remembered with the list and looked up again after a week, for a
+new build or catalog item, and after a Madeira update. Epic checks ownership
+when it serves a build.
 
 The downloader reads binary and JSON manifests. It supports encrypted file
 lists and encrypted chunks when Epic supplies their content keys. It rejects
