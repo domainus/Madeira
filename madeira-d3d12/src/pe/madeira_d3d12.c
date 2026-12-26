@@ -413,6 +413,7 @@ struct mad_device {
      * every typed-buffer binding failed and its draw or dispatch was skipped. */
     CRITICAL_SECTION view_lock;
     struct mad_viewrec { UINT64 id; UINT32 a, b; UINT64 flat; } *vmap; unsigned vmap_cap, vmap_used, vmap_live;   /* ml1308: flat = the non-array sibling view (1 = none needed), 0 = not yet known */
+    volatile LONG vmap_gen;   /* counts views recorded and forgotten (table-reuse) */
     /* ml1061: GPU timeline. Every committed batch signals `gpu_event` with its
      * serial, so "has the GPU finished X" is a read of one value instead of a
      * blocking wait. Fences are delivered by a worker thread; argument-ring
@@ -563,6 +564,7 @@ static unsigned mad_vmap_slot(UINT64 id, unsigned cap) { return (unsigned)((id *
 static void mad_vmap_put_locked(struct mad_device *d, UINT64 id, UINT32 a, UINT32 b) {
     unsigned i;
     if (!id || id == MAD_VREC_TOMB) return;
+    InterlockedIncrement(&d->vmap_gen);
     if (!d->vmap_cap || (d->vmap_used + 1) * 10 > d->vmap_cap * 6) {
         unsigned ncap = d->vmap_cap ? d->vmap_cap : 1024, k;
         struct mad_viewrec *n;
@@ -585,6 +587,7 @@ static void mad_vmap_put_locked(struct mad_device *d, UINT64 id, UINT32 a, UINT3
 static void mad_vmap_del_locked(struct mad_device *d, UINT64 id) {
     unsigned i;
     if (!d->vmap_cap || !id || id == MAD_VREC_TOMB) return;
+    InterlockedIncrement(&d->vmap_gen);
     i = mad_vmap_slot(id, d->vmap_cap);
     while (d->vmap[i].id) {
         if (d->vmap[i].id == id) { d->vmap[i].id = MAD_VREC_TOMB; d->vmap_live--; return; }
@@ -1277,6 +1280,7 @@ struct mad_rootsig {
      * names), so a bigger fixed guess would only move the wall. */
     struct madeira_ir_root_range *ranges;
     UINT nparams, nranges;
+    LONG64 uid;   /* never used twice, unlike the address (mad_air_plan) */
     struct madeira_ir_static_sampler samplers[32];
     UINT nsamplers;
     /* ml923: the converter reserves one implicit descriptor-table slot at the
@@ -1362,6 +1366,7 @@ struct mad_pso {
     UINT air_slot_mask;                             /* ml1011: the mask its vertex fetch was built for */
     UINT ps_cb_bind, ps_arg_bind, ps_arg_qwords, ps_nair;
     struct madeira_ir_air_range *ps_air;
+    struct mad_air_plan *volatile air_plan[2];      /* table-reuse: vertex or compute, fragment */
     struct mad_tess *tess;                          /* ml1083: hull/domain as an object/mesh pipeline, NULL if not built */
     struct mad_tess *tess_strip;                    /* ml1147b: a DXBC geometry pipeline's STRIP-topology variant */
 };
@@ -2132,6 +2137,7 @@ struct mad_queue {
     /* madeira-bcd gpu-traffic census: the targets of a pass left open at the end
      * of the last list of a call, compared with the first pass of the next list */
     struct { struct mad_resource *rt[8], *depth; struct mad_rtvp rtp[8], dp; UINT nrt; LONG64 bytes; UINT64 batch; int valid; } rp_last;
+    struct mad_air_keep *air_keep;   /* table-reuse: the replaying list's last tables, under submit_lock */
 };
 
 static HRESULT mad_queue_dxgi_tearoff(struct mad_queue *q, void **out);
@@ -2168,6 +2174,7 @@ static ULONG STDMETHODCALLTYPE queue_Release(ID3D12CommandQueue *This) {
         d3d12_log("[madeira-d3d12] destroyed %s\n", q->name);
         DeleteCriticalSection(&q->submit_lock);   /* ml1021 */
         free(q->ring_parked);   /* madeira-bcd ring-share: emptied by the flush above */
+        free(q->air_keep);
         free(q);
     }
     return (ULONG)r;
@@ -2240,6 +2247,7 @@ struct mad_exec {
     /* madeira-bcd: ind-count -- indirect commands of the open encoder whose
      * argument records are copied when it ends (mad_ic_encode) */
     struct { struct mad_resource *args; UINT64 off; UINT32 count, stride; UINT16 kind; const struct mad_pso *pso; } ic[64]; unsigned nic;
+    struct mad_air_keep *keep;   /* table-reuse: this replay's last tables per stage (mad_air_keep_for), NULL until a DXBC stage is drawn */
     struct mad_skinx *sk;   /* madeira-bcd skin-check: this replay's state, check frames only (mad_skin_begin) */
     /* madeira-bcd static-cbv: the latest latch per bind point (0 graphics, 1
      * compute) and parameter (cdata offset + 1), and the table copy made for it
@@ -3090,9 +3098,10 @@ static struct mad_resource *mad_texture_of_view(struct mad_device *d, UINT64 id,
 static struct mad_resource *mad_resolve_address(struct mad_device *d, UINT64 addr, UINT64 *off);
 static void mad_capture_rs_tables(struct mad_exec *e, obj_handle_t benc, unsigned seq, const struct mad_rootsig *rs,
                                   const UINT64 *root, const UINT32 (*consts)[64], const char *tag);   /* madeira-bcd */
+struct mad_air_from { UINT32 at; const struct mad_descriptor *src; };   /* where mad_air_resolve found a range: MAD_AIR_AT, and the heap slot of a table's descriptor */
 static int mad_air_resolve(struct mad_exec *e, const struct mad_rootsig *rs, const UINT64 *root,
                            const UINT32 (*consts)[64], const struct madeira_ir_air_range *rg,
-                           unsigned vis_mask, struct mad_descriptor *desc, UINT64 *direct_va, const char **why);
+                           unsigned vis_mask, struct mad_descriptor *desc, UINT64 *direct_va, const char **why, struct mad_air_from *from);
 /* ml1106: everything the matched draw will read, copied out BEFORE it runs
  * (after its producers: the blit is in the fence chain). */
 static void mad_capture_draw_inputs(struct mad_exec *e, const struct mad_cmd *c) {
@@ -3112,7 +3121,7 @@ static void mad_capture_draw_inputs(struct mad_exec *e, const struct mad_cmd *c)
         const struct madeira_ir_air_range *rg = &e->pso->ps_air[k]; struct mad_descriptor de; UINT64 direct = 0; const char *why = "?";
         struct mad_resource *r; int xv = -1;
         if (rg->type != MADEIRA_IR_AIR_SRV && rg->type != MADEIRA_IR_AIR_CBV) continue;
-        if (!mad_air_resolve(e, e->rs, e->root, (const UINT32 (*)[64])e->consts, rg, ~0u, &de, &direct, &why)) continue;
+        if (!mad_air_resolve(e, e->rs, e->root, (const UINT32 (*)[64])e->consts, rg, ~0u, &de, &direct, &why, NULL)) continue;
         if (rg->type == MADEIRA_IR_AIR_CBV || !(rg->flags & MADEIRA_IR_AIR_F_TEXTURE) || (de.metadata & (1ull << 63))) {
             /* ml1107: constant buffers and buffer SRVs (raw / structured / typed):
              * the first 4 KB from the descriptor's address, as kind cb / buf. */
@@ -6689,6 +6698,11 @@ static UINT mad_air_param_type(UINT air_type) {
     }
 }
 
+/* A range's place in a root signature: parameter + 1 in the low 6 bits, the
+ * descriptor's index in its table above them. 0 = not known. */
+#define MAD_AIR_AT(param, idx) ((UINT32)(param) + 1u | (UINT32)(idx) << 6)
+#define MAD_AIR_AT_STATIC 63u   /* a static sampler: no parameter */
+
 /* Resolve one declaration range against the root signature.
  *
  * Exactly one of *desc (a descriptor read out of the bound heap) or *direct_va
@@ -6697,7 +6711,7 @@ static UINT mad_air_param_type(UINT air_type) {
 static int mad_air_resolve(struct mad_exec *e, const struct mad_rootsig *rs, const UINT64 *root,
                            const UINT32 (*consts)[64], const struct madeira_ir_air_range *rg,
                            unsigned vis_mask,   /* ml1049: bit per madeira_ir_visibility this stage may see */
-                           struct mad_descriptor *desc, UINT64 *direct_va, const char **why) {
+                           struct mad_descriptor *desc, UINT64 *direct_va, const char **why, struct mad_air_from *from) {
     UINT want_range = mad_air_range_type(rg->type);
     UINT want_param = mad_air_param_type(rg->type);
     unsigned i, j;
@@ -6753,6 +6767,7 @@ static int mad_air_resolve(struct mad_exec *e, const struct mad_rootsig *rs, con
                 if (byte_off % sizeof(struct mad_descriptor)) { *why = "descriptor address is not slot-aligned"; return 0; }
                 if (byte_off / sizeof(struct mad_descriptor) >= h->count) { *why = "descriptor address past the end of the heap"; return 0; }
                 *desc = h->cpu[byte_off / sizeof(struct mad_descriptor)];
+                if (from) { from->at = MAD_AIR_AT(i, idx); from->src = &h->cpu[byte_off / sizeof(struct mad_descriptor)]; }
                 return 1;
             }
             continue;
@@ -6770,6 +6785,7 @@ static int mad_air_resolve(struct mad_exec *e, const struct mad_rootsig *rs, con
             if (!exec_ring_take_z(e, 1, 256, &cb, &coff, &ccpu, &cgpu)) { *why = "no ring slot for root constants"; return 0; }   /* ml1130 */
             memcpy(ccpu, consts[i], (size_t)n * 4);
             *direct_va = cgpu + coff;
+            if (from) { from->at = MAD_AIR_AT(i, 0); from->src = NULL; }
             return 1;
         }
 
@@ -6781,6 +6797,7 @@ static int mad_air_resolve(struct mad_exec *e, const struct mad_rootsig *rs, con
              * invent a bound. */
             if (rg->type != MADEIRA_IR_AIR_CBV) { *why = "root SRV/UAV has no length for this binding"; return 0; }
             *direct_va = root[i];
+            if (from) { from->at = MAD_AIR_AT(i, 0); from->src = NULL; }
             return 1;
         }
     }
@@ -6797,6 +6814,7 @@ static int mad_air_resolve(struct mad_exec *e, const struct mad_rootsig *rs, con
                 (rs->samplers[i].visibility >= 32 || ((1u << rs->samplers[i].visibility) & vis_mask))) {
                 if (rs->stab_cpu && rs->stab_cpu[i].gpu_va) {
                     *desc = rs->stab_cpu[i];
+                    if (from) { from->at = MAD_AIR_AT_STATIC; from->src = NULL; }
                     return 1;
                 }
                 *why = "static sampler (its Metal sampler state could not be created)";
@@ -7709,10 +7727,162 @@ static void mad_skin_present(UINT64 presents) {
               g_skin_full ? "every dispatch logged in the first two" : "only the dispatches that feed such draws are logged");
 }
 
+/* TABLE REUSE (madeira.cfg table-reuse, default 1).
+ *
+ * Every draw, dispatch and ExecuteIndirect record built each DXBC stage's
+ * constant-buffer and argument table again, although consecutive ones mostly
+ * read the same root state. A replay now keeps the last two tables of the
+ * vertex, fragment and compute stage and binds one again only when everything
+ * its bytes were made from is still the same, compared at every draw:
+ *   - pipeline, root signature, both descriptor heaps;
+ *   - the root arguments the table's ranges resolved to (root constants word
+ *     for word); one that changed drops only the table that reads it;
+ *   - every descriptor it copied, against the heap as it is now. D3D12 forbids
+ *     changing a descriptor that a submitted list uses, volatile or not, but a
+ *     game that does so gets what it got before;
+ *   - mad_view_stamp: no view was created or destroyed (a texture's 2D sibling
+ *     and array length, a typed buffer's extent are looked up by view id).
+ * A table is not kept when a range has a UAV counter, resolved only without the
+ * stage filter, or when the root constants it points at landed in another ring
+ * chunk (a later encoder would not have that chunk bound). Ring slots are never
+ * written twice in a replay, and the draw binds the table like a new one, so
+ * neither a new encoder nor the residency declarations depend on it. The tables
+ * of tessellation and geometry stages are always built.
+ *
+ * What does have to be built finds its descriptors through a plan: where
+ * mad_air_resolve found each range the first time. That place depends on the
+ * root signature and the stage alone; anything unusual goes through
+ * mad_air_resolve again.
+ *   table-reuse = 0  every table is built, as before
+ *   table-reuse = 2  diagnostic: also builds each table the old way, compares
+ *                    the bytes, logs a difference and uses the old one */
+static LONG mad_view_stamp(struct mad_device *d) {   /* both only count up */
+    return (LONG)((UINT32)__atomic_load_n(&d->vmap_gen, __ATOMIC_ACQUIRE) + (UINT32)__atomic_load_n(&d->view_gen, __ATOMIC_ACQUIRE));
+}
+struct mad_air_plan { LONG64 rs_uid; UINT n; UINT32 at[]; };   /* at[]: shared by every queue's replay, each writes the same values */
+struct mad_air_table {
+    int held; LONG views;                           /* mad_view_stamp from before it was built */
+    obj_handle_t buf; UINT64 off;
+    UINT32 params;                                  /* root parameters its ranges resolved to */
+    UINT64 root[MAD_ROOT_PARAM_MAX];
+    UINT32 words[64]; UINT nwords;                  /* the root constants among them */
+    UINT nsrc; const struct mad_descriptor *src[MADEIRA_IR_AIR_RANGE_MAX]; struct mad_descriptor seen[MADEIRA_IR_AIR_RANGE_MAX];
+};
+struct mad_air_keep {
+    const struct mad_pso *pso; const struct mad_rootsig *rs; const struct mad_heap *srv, *smp;
+    struct mad_air_plan *plan;
+    unsigned skip;                                  /* this build leaves out table[k] when bit k is set */
+    struct mad_air_table table[2];                  /* by madeira_ir_air_range::cb_table */
+};
+static int g_table_reuse = -1;
+static int mad_table_reuse(void) {
+    if (g_table_reuse < 0) {
+        long long v = mad_cfg_int_pe("table-reuse", 1);   /* DXBC argument tables are built again only when their inputs changed; 0 = at every draw, as before; 2 = diagnostic: build both and compare */
+        g_table_reuse = v <= 0 ? 0 : v >= 2 ? 2 : 1;
+        d3d12_log("[madeira-d3d12] table-reuse = %d (madeira.cfg; 0 builds DXBC argument tables at every draw)\n", g_table_reuse);
+    }
+    return g_table_reuse;
+}
+/* The plan of one stage of `pso` for `rs`; NULL when it was made for another root signature. */
+static struct mad_air_plan *mad_air_plan_for(const struct mad_pso *pso, int stage, const struct mad_rootsig *rs, UINT nair) {
+    struct mad_air_plan *volatile *slot = &((struct mad_pso *)pso)->air_plan[stage], *p = __atomic_load_n(slot, __ATOMIC_ACQUIRE);
+    if (!p && nair) {
+        if (!(p = calloc(1, sizeof *p + nair * sizeof p->at[0]))) return NULL;
+        p->rs_uid = rs->uid; p->n = nair;
+        if (InterlockedCompareExchangePointer((void *volatile *)slot, p, NULL)) { free(p); p = __atomic_load_n(slot, __ATOMIC_ACQUIRE); }   /* another queue's replay was first */
+    }
+    return p && p->rs_uid == rs->uid && p->n == nair ? p : NULL;
+}
+/* The stage's kept tables; NULL = build everything the old way. */
+static struct mad_air_keep *mad_air_keep_for(struct mad_exec *e, const struct mad_pso *pso, int fragment_stage, const struct mad_rootsig *rs, UINT nair) {
+    struct mad_air_keep *k; unsigned i;
+    if (!mad_table_reuse() || !rs || g_dump_tables || (e->sk && e->sk->tab_on) || nair > MADEIRA_IR_AIR_RANGE_MAX) return NULL;
+    if (!e->keep) {
+        if (!e->q->air_keep && !(e->q->air_keep = calloc(3, sizeof *e->keep))) return NULL;
+        e->keep = e->q->air_keep;
+        for (i = 0; i < 3; i++) e->keep[i].pso = NULL;   /* another replay's */
+    }
+    k = &e->keep[pso->is_compute ? 2 : fragment_stage ? 1 : 0];
+    if (k->pso != pso || k->rs != rs || k->srv != e->srv || k->smp != e->smp) {
+        k->pso = pso; k->rs = rs; k->srv = e->srv; k->smp = e->smp;
+        k->plan = mad_air_plan_for(pso, fragment_stage ? 1 : 0, rs, nair);
+        k->table[0].held = k->table[1].held = 0;
+    }
+    return k;
+}
+static int mad_air_table_same(const struct mad_air_table *t, const struct mad_rootsig *rs, const UINT64 *root,
+                              const UINT32 (*consts)[64], LONG views) {
+    UINT32 m; UINT k, w = 0; UINT64 diff = 0;
+    if (!t->held || t->views != views) return 0;
+    for (m = t->params; m; m &= m - 1) {
+        const unsigned i = (unsigned)__builtin_ctz(m);
+        if (rs->params[i].type == MADEIRA_IR_PARAM_CONSTANTS) {
+            const UINT n = rs->params[i].num_constants > 64 ? 64 : rs->params[i].num_constants;
+            if (memcmp(&t->words[w], consts[i], (size_t)n * 4)) return 0;
+            w += n;
+        } else if (t->root[i] != root[i]) return 0;
+    }
+    for (k = 0; k < t->nsrc; k++) {
+        const struct mad_descriptor *a = t->src[k], *b = &t->seen[k];
+        diff |= (a->gpu_va ^ b->gpu_va) | (a->texture_view_id ^ b->texture_view_id) | (a->metadata ^ b->metadata);
+    }
+    return !diff;
+}
+/* A table was just built from `root` and `consts`: what it read, for mad_air_table_same. */
+static void mad_air_table_hold(struct mad_air_table *t, const struct mad_rootsig *rs, const UINT64 *root,
+                               const UINT32 (*consts)[64], LONG views, obj_handle_t buf, UINT64 off) {
+    UINT32 m;
+    t->nwords = 0;
+    for (m = t->params; m; m &= m - 1) {
+        const unsigned i = (unsigned)__builtin_ctz(m);
+        if (rs->params[i].type == MADEIRA_IR_PARAM_CONSTANTS) {
+            const UINT n = rs->params[i].num_constants > 64 ? 64 : rs->params[i].num_constants;
+            if (t->nwords + n > 64) return;   /* past D3D12's root signature limit */
+            memcpy(&t->words[t->nwords], consts[i], (size_t)n * 4); t->nwords += n;
+        } else t->root[i] = root[i];
+    }
+    t->views = views; t->buf = buf; t->off = off; t->held = 1;
+}
+/* mad_air_resolve for a range whose place is known; 0 = ask mad_air_resolve. */
+static inline int mad_air_planned(const struct mad_exec *e, const struct mad_rootsig *rs, const UINT64 *root, UINT32 at, UINT type,
+                                  struct mad_descriptor *desc, UINT64 *direct_va, struct mad_air_from *from) {
+    const unsigned i = (at & 63u) - 1u;
+    const struct mad_heap *h = type == MADEIRA_IR_AIR_SAMPLER ? e->smp : e->srv;
+    UINT64 at_byte;
+    if (i >= rs->nparams || !root[i] || rs->params[i].type == MADEIRA_IR_PARAM_CONSTANTS) return 0;
+    if (rs->params[i].type != MADEIRA_IR_PARAM_TABLE) { memset(desc, 0, sizeof *desc); *direct_va = root[i]; from->at = at; from->src = NULL; return 1; }
+    if (!h || !h->cpu || !h->gpu_address || root[i] < h->gpu_address) return 0;
+    at_byte = root[i] - h->gpu_address + (UINT64)(at >> 6) * sizeof *desc;
+    if (at_byte % sizeof *desc || at_byte / sizeof *desc >= h->count) return 0;
+    from->at = at; from->src = &h->cpu[at_byte / sizeof *desc];
+    *desc = *from->src; *direct_va = 0;
+    return 1;
+}
+/* mad_air_flat_view and mad_air_array_len in one visit to the view map; 0 = not both recorded there yet. */
+static int mad_air_view_known(struct mad_device *d, int flat, UINT64 *id, UINT *len) {
+    UINT64 want = *id; int ok = 0; unsigned i;
+    if (!want || want == MAD_VREC_TOMB) return 0;
+    EnterCriticalSection(&d->view_lock);
+    while (d->vmap_cap) {
+        for (i = mad_vmap_slot(want, d->vmap_cap); d->vmap[i].id && d->vmap[i].id != want; i = (i + 1) & (d->vmap_cap - 1)) ;
+        if (!d->vmap[i].id) break;
+        if (flat && d->vmap[i].flat != 1) {
+            if (!d->vmap[i].flat) break;
+            want = d->vmap[i].flat; flat = 0;
+            continue;
+        }
+        *id = want; *len = d->vmap[i].a; ok = *len != 0;
+        break;
+    }
+    LeaveCriticalSection(&d->view_lock);
+    return ok;
+}
+
 static int mad_air_build_tables_ex_body(struct mad_exec *e, const struct mad_rootsig *rs, const UINT64 *root,
                                    const UINT32 (*consts)[64], const struct mad_pso *pso,
                                    UINT cb_bind, UINT arg_bind, UINT arg_qwords, UINT nair,
                                    const struct madeira_ir_air_range *airv, unsigned vis_mask,   /* ml1083: one stage, described explicitly */
+                                   struct mad_air_keep *keep,   /* table-reuse, NULL = everything from scratch */
                                    obj_handle_t *cb_buf, UINT64 *cb_off,
                                    obj_handle_t *arg_buf, UINT64 *arg_off) {
     struct mad_device *d = e->q->device;
@@ -7721,16 +7891,24 @@ static int mad_air_build_tables_ex_body(struct mad_exec *e, const struct mad_roo
     void *cpu;
     unsigned k;
     static unsigned said_fail;
+    const unsigned skip = keep ? keep->skip : 0;
+    struct mad_air_plan *plan = keep ? keep->plan : NULL;
+    UINT32 whole = 3;   /* bit k: table k can be kept */
+    const LONG views = keep ? mad_view_stamp(d) : 0;   /* before anything is looked up */
+    const unsigned per = MAD_ARG_RING_BYTES / MAD_ARG_SLOT_BYTES;
+    unsigned chunk[2] = { 0, 0 };   /* the ring chunk each table is in */
 
     *cb_buf = *arg_buf = 0; *cb_off = *arg_off = 0;
+    for (k = 0; keep && k < 2; k++) if (!(skip >> k & 1)) { keep->table[k].held = 0; keep->table[k].params = 0; keep->table[k].nsrc = 0; }
 
-    if (cb_bind != ~0u) {
+    if (cb_bind != ~0u && !(skip & 2)) {
         size_t cbz = 8;   /* ml1130: up to the highest constant-buffer entry this stage has */
         for (k = 0; k < nair; k++) if (airv[k].cb_table && ((size_t)airv[k].ptr_offset + 3) * 8 > cbz) cbz = ((size_t)airv[k].ptr_offset + 3) * 8;
         if (!exec_ring_take_z(e, 1, cbz, cb_buf, cb_off, &cpu, &gpu)) return 0;
         cb_words = (UINT64 *)cpu;
+        chunk[1] = (e->l->ring_used - 1) / per;
     }
-    if (arg_bind != ~0u) {
+    if (arg_bind != ~0u && !(skip & 1)) {
         unsigned nslots = (unsigned)(((UINT64)arg_qwords * 8 + MAD_ARG_SLOT_BYTES - 1) / MAD_ARG_SLOT_BYTES);   /* ml1087 */
         if (nslots > MAD_ARG_RING_BYTES / MAD_ARG_SLOT_BYTES) {
             if (said_fail++ < 8)
@@ -7740,6 +7918,7 @@ static int mad_air_build_tables_ex_body(struct mad_exec *e, const struct mad_roo
         }
         if (!exec_ring_take_z(e, nslots ? nslots : 1, (size_t)arg_qwords * 8, arg_buf, arg_off, &cpu, &gpu)) return 0;   /* ml1130 */
         arg_words = (UINT64 *)cpu;
+        chunk[0] = (e->l->ring_used - 1) / per;
     }
 
     for (k = 0; k < nair; k++) {
@@ -7749,15 +7928,31 @@ static int mad_air_build_tables_ex_body(struct mad_exec *e, const struct mad_roo
         const char *why = "?";
         UINT64 *tab = rg->cb_table ? cb_words : arg_words;
         UINT off = rg->ptr_offset;
+        const unsigned tk = rg->cb_table ? 1u : 0u;
+        struct mad_air_from from = { 0, NULL };
 
+        if (skip >> tk & 1) continue;
         if (!tab) { why = "the table this range belongs to was not reported"; goto bad; }
-        if (!mad_air_resolve(e, rs, root, consts, rg, vis_mask, &de, &direct, &why)) {
+        const UINT32 at = plan ? __atomic_load_n(&plan->at[k], __ATOMIC_RELAXED) : 0;
+        const int planned = at && mad_air_planned(e, rs, root, at, rg->type, &de, &direct, &from);
+        if (!planned && !mad_air_resolve(e, rs, root, consts, rg, vis_mask, &de, &direct, &why, &from)) {
             /* If the stage filter is what lost it, the signature's visibility
              * was parsed wrong or the engine relies on lax behaviour: bind as
              * before and COUNT it, rather than trade one skipped draw for another. */
             const char *why2 = "?";
-            if (vis_mask == ~0u || !mad_air_resolve(e, rs, root, consts, rg, ~0u, &de, &direct, &why2)) goto bad;
+            if (vis_mask == ~0u || !mad_air_resolve(e, rs, root, consts, rg, ~0u, &de, &direct, &why2, NULL)) goto bad;
             InterlockedIncrement(&g_vis_fallback);
+            whole &= ~(1u << tk);   /* it also depends on why the stage's own parameter failed */
+        } else if (plan && !planned) __atomic_store_n(&plan->at[k], from.at, __ATOMIC_RELAXED);
+        if (keep) {
+            struct mad_air_table *t = &keep->table[tk];
+            if (from.at && from.at != MAD_AIR_AT_STATIC) {
+                const unsigned i = (from.at & 63u) - 1u;
+                t->params |= 1u << i;
+                if (rs->params[i].type == MADEIRA_IR_PARAM_CONSTANTS && (e->l->ring_used - 1) / per != chunk[tk]) whole &= ~(1u << tk);
+            }
+            if (from.src) { t->src[t->nsrc] = from.src; t->seen[t->nsrc++] = de; }
+            if (rg->flags & MADEIRA_IR_AIR_F_UAV_COUNTER) whole &= ~(1u << tk);
         }
         if (e->sk && e->sk->tab_on) mad_skin_tok(e, rg, &de, direct);   /* madeira-bcd skin-check */
 
@@ -7807,9 +8002,14 @@ static int mad_air_build_tables_ex_body(struct mad_exec *e, const struct mad_roo
                     d3d12_log("[madeira-d3d12] ml1308 DXBC texture2d bindings get %s (madeira.cfg sm5-flat-views)\n",
                               g_flat_views ? "2D views of the array textures" : "the array views (old behaviour)");
                 }
-                if (g_flat_views && !(rg->flags & MADEIRA_IR_AIR_F_TEXTURE_ARRAY)) vid = mad_air_flat_view(d, vid);   /* ml1308 */
+                const int flat = g_flat_views && !(rg->flags & MADEIRA_IR_AIR_F_TEXTURE_ARRAY);
+                UINT len;
+                if (!keep || !mad_air_view_known(d, flat, &vid, &len)) {
+                    if (flat) vid = mad_air_flat_view(d, vid);   /* ml1308 */
+                    len = mad_air_array_len(d, vid);
+                }
                 tab[off + 0] = vid;
-                tab[off + 1] = ((UINT64)mad_air_array_len(d, vid) << 32)
+                tab[off + 1] = ((UINT64)len << 32)
                              | (de.metadata & 0xffffffffull);     /* min LOD clamp */
             }
         } else {
@@ -7834,20 +8034,62 @@ static int mad_air_build_tables_ex_body(struct mad_exec *e, const struct mad_roo
         }
         return 0;
     }
+    if (keep) {
+        if (cb_words && (whole & 2)) mad_air_table_hold(&keep->table[1], rs, root, consts, views, *cb_buf, *cb_off);
+        if (arg_words && (whole & 1)) mad_air_table_hold(&keep->table[0], rs, root, consts, views, *arg_buf, *arg_off);
+        if (skip & 2) { *cb_buf = keep->table[1].buf; *cb_off = keep->table[1].off; }
+        if (skip & 1) { *arg_buf = keep->table[0].buf; *arg_off = keep->table[0].off; }
+    }
     return 1;
 }
 static int mad_air_build_tables_ex(struct mad_exec *e, const struct mad_rootsig *rs, const UINT64 *root,
                                    const UINT32 (*consts)[64], const struct mad_pso *pso,
                                    UINT cb_bind, UINT arg_bind, UINT arg_qwords, UINT nair,
                                    const struct madeira_ir_air_range *airv, unsigned vis_mask,   /* ml1083: one stage, described explicitly */
+                                   struct mad_air_keep *keep,   /* table-reuse, NULL = everything from scratch */
                                    obj_handle_t *cb_buf, UINT64 *cb_off,
                                    obj_handle_t *arg_buf, UINT64 *arg_off) {
     /* madeira-bcd: replay split "of which argument tables" */
     UINT64 t0 = g_replay_split > 0 ? mad_tick() : 0;
-    int ok = mad_air_build_tables_ex_body(e, rs, root, consts, pso, cb_bind, arg_bind, arg_qwords, nair, airv, vis_mask,
+    int ok = mad_air_build_tables_ex_body(e, rs, root, consts, pso, cb_bind, arg_bind, arg_qwords, nair, airv, vis_mask, keep,
                                           cb_buf, cb_off, arg_buf, arg_off);
     if (t0) mad_rs_step(RS_TABLES, &t0);
     return ok;
+}
+/* table-reuse = 2: the tables a draw would bind against fresh ones. A root constant's word is the
+ * address of its own ring slot, which differs, so the constants behind it are compared. */
+static const unsigned char *mad_ring_bytes(const struct mad_list *l, obj_handle_t buf, UINT64 off) {
+    unsigned i;
+    for (i = 0; i < l->nrings; i++) if (l->rings[i] == buf) return (const unsigned char *)l->ring_cpu[i] + off;
+    return NULL;
+}
+static const unsigned char *mad_ring_at(const struct mad_list *l, UINT64 va) {
+    unsigned i;
+    for (i = 0; i < l->nrings; i++) if (va >= l->ring_gpu[i] && va - l->ring_gpu[i] < MAD_ARG_RING_BYTES) return (const unsigned char *)l->ring_cpu[i] + (va - l->ring_gpu[i]);
+    return NULL;
+}
+static int mad_air_word_same(const struct mad_list *l, UINT64 a, UINT64 b) {
+    const unsigned char *x, *y;
+    return a == b || ((x = mad_ring_at(l, a)) && (y = mad_ring_at(l, b)) && !memcmp(x, y, 256));
+}
+static volatile LONG g_tr_checked, g_tr_differ;
+static void mad_air_tables_verify(const struct mad_exec *e, const struct mad_pso *pso, const char *stage, const struct madeira_ir_air_range *airv, UINT nair,
+                                  UINT arg_qwords, unsigned reused, const obj_handle_t got[2], const UINT64 goff[2], const obj_handle_t want[2], const UINT64 woff[2]) {
+    UINT k, w, bad = ~0u; LONG n = InterlockedIncrement(&g_tr_checked);
+    const UINT64 *a[2], *b[2];
+    for (k = 0; k < 2; k++) {
+        a[k] = (const UINT64 *)mad_ring_bytes(e->l, got[k], goff[k]); b[k] = (const UINT64 *)mad_ring_bytes(e->l, want[k], woff[k]);
+        if (!a[k] != !b[k]) bad = 0;
+    }
+    for (w = 0; bad == ~0u && a[0] && w < arg_qwords; w++) if (!mad_air_word_same(e->l, a[0][w], b[0][w])) bad = w;
+    for (k = 0; bad == ~0u && a[1] && k < nair; k++) {
+        w = airv[k].ptr_offset;
+        if (airv[k].cb_table && !mad_air_word_same(e->l, a[1][w], b[1][w])) bad = 0x10000u + w;
+    }
+    if (bad != ~0u && InterlockedIncrement(&g_tr_differ) <= 32)
+        d3d12_log("[table-reuse] '%s' %s stage: %s word %u differs from a fresh table (reused: %s%s)\n", pso->vs_name, stage,
+                  bad >= 0x10000u ? "constant-buffer" : "argument", bad & 0xffffu, reused & 2 ? "constant buffers " : "", reused & 1 ? "arguments" : "");
+    if (n % 500000 == 0) d3d12_log("[table-reuse] %ld stages compared with fresh tables, %ld different\n", (long)n, (long)g_tr_differ);
 }
 static int mad_air_build_tables(struct mad_exec *e, const struct mad_rootsig *rs, const UINT64 *root,
                                 const UINT32 (*consts)[64], const struct mad_pso *pso,
@@ -7859,20 +8101,37 @@ static int mad_air_build_tables(struct mad_exec *e, const struct mad_rootsig *rs
     const unsigned vis_mask = pso->is_compute ? ~0u
         : fragment_stage ? ((1u << MADEIRA_IR_VIS_ALL) | (1u << MADEIRA_IR_VIS_PIXEL))
                          : ((1u << MADEIRA_IR_VIS_ALL) | (1u << MADEIRA_IR_VIS_VERTEX) | (1u << MADEIRA_IR_VIS_GEOMETRY));
-    return mad_air_build_tables_ex(e, rs, root, consts, pso,
-                                   fragment_stage ? pso->ps_cb_bind    : pso->cb_bind,
-                                   fragment_stage ? pso->ps_arg_bind   : pso->arg_bind,
-                                   fragment_stage ? pso->ps_arg_qwords : pso->arg_qwords,
-                                   fragment_stage ? pso->ps_nair       : pso->nair,
-                                   fragment_stage ? pso->ps_air : pso->air, vis_mask,
-                                   cb_buf, cb_off, arg_buf, arg_off);
+    const UINT cb_bind = fragment_stage ? pso->ps_cb_bind : pso->cb_bind, arg_bind = fragment_stage ? pso->ps_arg_bind : pso->arg_bind;
+    const UINT arg_qwords = fragment_stage ? pso->ps_arg_qwords : pso->arg_qwords, nair = fragment_stage ? pso->ps_nair : pso->nair;
+    const struct madeira_ir_air_range *airv = fragment_stage ? pso->ps_air : pso->air;
+    const unsigned want = (cb_bind != ~0u ? 2u : 0u) | (arg_bind != ~0u ? 1u : 0u);
+    struct mad_air_keep *keep = mad_air_keep_for(e, pso, fragment_stage, rs, nair);
+    int ok = 1;
+    if (keep) {
+        const LONG views = mad_view_stamp(e->q->device);
+        keep->skip = (mad_air_table_same(&keep->table[0], rs, root, consts, views) ? 1u : 0u)
+                   | (mad_air_table_same(&keep->table[1], rs, root, consts, views) ? 2u : 0u);
+    }
+    if (keep && want && keep->skip == want) {
+        *cb_buf = want & 2 ? keep->table[1].buf : 0; *cb_off = want & 2 ? keep->table[1].off : 0;
+        *arg_buf = want & 1 ? keep->table[0].buf : 0; *arg_off = want & 1 ? keep->table[0].off : 0;
+    } else ok = mad_air_build_tables_ex(e, rs, root, consts, pso, cb_bind, arg_bind, arg_qwords, nair, airv, vis_mask, keep,
+                                        cb_buf, cb_off, arg_buf, arg_off);
+    if (keep && ok && g_table_reuse == 2) {
+        const obj_handle_t got[2] = { *arg_buf, *cb_buf }; const UINT64 goff[2] = { *arg_off, *cb_off };
+        ok = mad_air_build_tables_ex(e, rs, root, consts, pso, cb_bind, arg_bind, arg_qwords, nair, airv, vis_mask, NULL,
+                                     cb_buf, cb_off, arg_buf, arg_off);
+        if (ok) mad_air_tables_verify(e, pso, pso->is_compute ? "compute" : fragment_stage ? "fragment" : "vertex", airv, nair, arg_qwords, keep->skip,
+                                      got, goff, (const obj_handle_t[2]){ *arg_buf, *cb_buf }, (const UINT64[2]){ *arg_off, *cb_off });
+    }
+    return ok;
 }
 /* ml1083: one tessellation stage's tables. */
 static int mad_air_build_tess_tables(struct mad_exec *e, const struct mad_tess_stage *st, unsigned vis,
                                      obj_handle_t *cb_buf, UINT64 *cb_off, obj_handle_t *arg_buf, UINT64 *arg_off) {
     return mad_air_build_tables_ex(e, e->rs, e->root, (const UINT32 (*)[64])e->consts, e->pso,
                                    st->cb_bind, st->arg_bind, st->arg_qwords, st->nair, st->air,
-                                   (1u << MADEIRA_IR_VIS_ALL) | (1u << vis), cb_buf, cb_off, arg_buf, arg_off);
+                                   (1u << MADEIRA_IR_VIS_ALL) | (1u << vis), NULL, cb_buf, cb_off, arg_buf, arg_off);
 }
 
 /* ml1011: DXGI_FORMAT -> WMTAttributeFormat for vertex-buffer elements.
@@ -15529,6 +15788,7 @@ static ULONG STDMETHODCALLTYPE pso_Release(ID3D12PipelineState *T) {
         if (p->cps) NSObject_release(p->cps);
         free(p->air);   /* ml1010 */
         free(p->ps_air);   /* ml1011 */
+        free(p->air_plan[0]); free(p->air_plan[1]);
         free(p->il_tag);   /* madeira-bcd skin-check-trace */
         mad_tess_free(p->tess);         /* ml1083 */
         mad_tess_free(p->tess_strip);   /* ml1147b */
@@ -15674,6 +15934,7 @@ static HRESULT device_CreateRootSignature_impl(ID3D12Device *This, UINT node,
     r->vtbl = &g_rootsig_vtbl; r->refs = 1; r->iid = &IID_ID3D12RootSignature; r->name = "RootSignature";
     r->ranges = total_ranges ? (struct madeira_ir_root_range *)((char *)r + sizeof *r) : NULL;
     r->nparams = nparam;
+    { static volatile LONG64 uids; r->uid = InterlockedIncrement64(&uids); }
     {   /* ml1009: how big real signatures actually are, so the bound above is
          * evidence-based rather than folklore. */
         static UINT32 seen_max;

@@ -226,6 +226,13 @@ OVERLAY = {
                         "games with up to 256 viewed textures; above that the lists were not sent already. 0: every "
                         "draw declares all of them, as before (for telling a regression apart on the device). Read "
                         "once per game start."},
+    "table-reuse": {"category": "Direct3D 12", "title": "Build shader argument tables only when their contents changed",
+                "kind": "int", "default": "1",
+                "note": "Default 1. A draw, dispatch or ExecuteIndirect record of a DXBC (shader model 5) pipeline binds "
+                        "the tables of the one before it again when the pipeline, the root arguments it reads and every "
+                        "descriptor in them are still the same, instead of building them again. 0: every draw builds "
+                        "them, as before. 2: diagnostic, builds both, logs any difference as [table-reuse] and uses the "
+                        "ones built as before (slower than 0). Read once per game start."},
     "addr-scan": {"category": "Direct3D 12", "title": "Quicker GPU-address lookups",
                 "kind": "bool", "default": "1",
                 "note": "Default on. Finding the buffer behind a GPU address (every vertex buffer, index buffer and root "
