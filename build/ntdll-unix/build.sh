@@ -279,6 +279,13 @@ for src in $WINE_SRC/dlls/ntdll/unix/*.c; do
             # given for the thread's name; with the variable unset it passes through.
             compile_one "$OBJ_DIR/sync_ios.c" "sync" -Dpthread_set_qos_class_self_np=madeira_guest_qos_self
             ;;
+        file)
+            # A file Wine creates is added to its folder's cached listing
+            # (MADEIRA_DIRCACHE_ADD, file-dircache-add.patch). The patch goes into a
+            # copy; the build stops if it no longer fits the pinned source.
+            patch -s -F0 -o "$OBJ_DIR/file_ios.c" "$src" "$BUILD_DIR/file-dircache-add.patch"
+            compile_one "$OBJ_DIR/file_ios.c" "file"
+            ;;
         *)
             compile_one "$src" "$name"
             ;;

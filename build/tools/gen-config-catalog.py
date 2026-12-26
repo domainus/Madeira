@@ -1008,6 +1008,15 @@ OVERLAY = {
                 "note": "How long a remembered listing is used without checking the directory, while no file was "
                         "created, renamed, linked or deleted through Wine. After that one stat of the directory "
                         "decides whether it is read again. 0 checks it on every lookup. Read once per app run."},
+    # Read by the patched copy of Wine's file.c that build/ntdll-unix/build.sh compiles.
+    "env.MADEIRA_DIRCACHE_ADD": {"category": "Wine core (ntdll)",
+                "title": "Add created files to remembered directory listings",
+                "kind": "bool", "default": "1", "sources": ["build/ntdll-unix/file-dircache-add.patch"],
+                "note": "Kill switch, default 1: a file the game creates is added to the remembered listing of its "
+                        "folder, so that the next create or lookup there does not read the whole folder again (several "
+                        "milliseconds in a folder of 5,000 files). Used only when the file system's own counters show that nothing "
+                        "else changed in the folder; otherwise the folder is read again. 0: read it again after "
+                        "every create, as before. Read once per app run."},
     "env.MADEIRA_SRV_LOG_ALL": {"category": "Wine server", "title": "Every per-descriptor server log line",
                 "kind": "bool", "default": "0",
                 "sources": ["build/wineserver/fd_ios.c", "build/wineserver/request_ios.c"],
