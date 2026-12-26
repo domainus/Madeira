@@ -536,10 +536,10 @@ static void call_req_handler( struct thread *thread )
  * ~10,000 a second); a timer due before the sleeping loop wakes has the request wake it
  * (fd_ios.c add_timeout_user). Thread and process lifetime,
  * suspension, contexts, APC queuing, asynchronous I/O and window messages keep the pipe.
- * A request that cannot run here (the switch went off, the loop is not running, the thread
- * is not fully connected or is not the caller) goes through the pipe as before; one that
- * ends its own thread is sent through the pipe as well, which the server has closed by
- * then, so the client's EPIPE path reports it exactly as it does today. */
+ * A request that cannot run here (the switch went off, the loop is not running, the lock
+ * stays busy, the thread is not fully connected or is not the caller) goes through the pipe
+ * as before; one that ends its own thread is sent through the pipe as well, which the server
+ * has closed by then, so the client's EPIPE path reports it exactly as it does today. */
 os_unfair_lock ios_srv_lock = OS_UNFAIR_LOCK_INIT;
 volatile int ios_srv_direct_live;          /* fd_ios.c: set and cleared by the loop under the lock */
 volatile int ios_srv_timer_added;          /* fd_ios.c add_timeout_user: the sleeping loop must wake */
@@ -596,8 +596,9 @@ static int ios_srv_direct_level( enum request req )
     }
 }
 
-/* call_req_handler's steps with the reply copied out: 1 done, -1 the request ended the thread */
-static int ios_srv_run_direct( struct thread *thread, union generic_reply *reply, void *reply_data )
+/* call_req_handler's steps: 1 done, -1 the request ended the thread. The reply's data is taken from
+ * the thread, for the caller to copy and free once ios_srv_lock is released. */
+static int ios_srv_run_direct( struct thread *thread, union generic_reply *reply, void **reply_data )
 {
     enum request req = thread->req.request_header.req;
     int ret = -1;
@@ -619,8 +620,7 @@ static int ios_srv_run_direct( struct thread *thread, union generic_reply *reply
             reply->reply_header.error = current->error;
             reply->reply_header.reply_size = current->reply_size;
             if (debug_level) trace_reply( req, reply );
-            if (current->reply_size) memcpy( reply_data, current->reply_data, current->reply_size );
-            free( current->reply_data );
+            *reply_data = current->reply_data;
             current->reply_data = NULL;
             ret = 1;
         }
@@ -646,7 +646,7 @@ int ios_srv_direct_call( unsigned int tid, client_ptr_t teb, const union generic
     int level = __atomic_load_n( &g_madeira_srv_direct, __ATOMIC_ACQUIRE ), need, ret, wake = 0;
     union generic_reply reply;
     struct thread *thread;
-    void *data = NULL;
+    void *data = NULL, *out = NULL;
     unsigned int i;
 
     if (level <= 0 || (unsigned int)req >= REQ_NB_REQUESTS) return 0;
@@ -667,7 +667,19 @@ int ios_srv_direct_call( unsigned int tid, client_ptr_t teb, const union generic
         }
     }
 
-    os_unfair_lock_lock( &ios_srv_lock );
+    /* Never sleep on the lock. Its unlock wakes one sleeper; when that thread has been suspended
+     * meanwhile (SuspendThread, a garbage collector), the other sleepers stay asleep, and one of
+     * them may be the thread that would resume it. A busy lock sends the request to the pipe. */
+    for (i = 0; !os_unfair_lock_trylock( &ios_srv_lock ); i++)
+    {
+        if (i == 1000)   /* about 10 us on an M5, less than the pipe's round trip */
+        {
+            __atomic_fetch_add( &ios_srv_direct_fallback, 1, __ATOMIC_RELAXED );
+            free( data );
+            return 0;
+        }
+        YieldProcessor();
+    }
     if (!__atomic_load_n( &ios_srv_direct_live, __ATOMIC_ACQUIRE )) goto pipe;
     if (!(thread = get_thread_from_id( tid )))
     {
@@ -683,7 +695,7 @@ int ios_srv_direct_call( unsigned int tid, client_ptr_t teb, const union generic
     set_current_time();
     memcpy( &thread->req, request, sizeof(thread->req) );
     thread->req_data = data;
-    ret = ios_srv_run_direct( thread, &reply, reply_data );
+    ret = ios_srv_run_direct( thread, &reply, &out );
     free( thread->req_data );   /* NULL when kill_thread has freed it */
     thread->req_data = NULL;
     release_object( thread );
@@ -696,7 +708,15 @@ int ios_srv_direct_call( unsigned int tid, client_ptr_t teb, const union generic
     }
     os_unfair_lock_unlock( &ios_srv_lock );
     if (wake) ios_wineserver_wake();
-    if (ret > 0) memcpy( reply_out, &reply, sizeof(reply) );
+    if (ret > 0)
+    {
+        /* Not under the lock: the caller's buffer can fault, and the fault handler takes locks
+         * (virtual_mutex) whose owner may be waiting for the server. This thread alone holds
+         * the data by now, so a request made by the handler cannot replace it. */
+        if (reply.reply_header.reply_size) memcpy( reply_data, out, reply.reply_header.reply_size );
+        memcpy( reply_out, &reply, sizeof(reply) );
+    }
+    free( out );
     return ret;
 
 pipe:
