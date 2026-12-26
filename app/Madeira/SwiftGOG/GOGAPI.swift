@@ -350,11 +350,13 @@ actor GOGAPI {
         return Set((json["owned"] as? [Any] ?? []).compactMap { Self.string($0) })
     }
 
-    /// The game's tall cover from GOG's game database, or nil.
-    func verticalCover(_ id: String) async -> URL? {
-        guard let url = URL(string: "https://gamesdb.gog.com/platforms/gog/external_releases/\(Self.pathSafe(id))"),
-              let json = try? await object(URLRequest(url: url), method: "gamesdb"),
-              let format = ((json["game"] as? [String: Any])?["vertical_cover"] as? [String: Any])?["url_format"] as? String
+    /// The game's tall cover from GOG's game database, or nil when it has none. A lookup that
+    /// got no answer (connection, server error) throws.
+    func verticalCover(_ id: String) async throws -> URL? {
+        guard let url = URL(string: "https://gamesdb.gog.com/platforms/gog/external_releases/\(Self.pathSafe(id))") else { return nil }
+        let json: [String: Any]
+        do { json = try await object(URLRequest(url: url), method: "gamesdb") } catch GOGAPIError.http(404) { return nil }
+        guard let format = ((json["game"] as? [String: Any])?["vertical_cover"] as? [String: Any])?["url_format"] as? String
         else { return nil }
         let text = format.replacingOccurrences(of: "{formatter}", with: "").replacingOccurrences(of: "{ext}", with: "jpg")
         guard let cover = URL(string: text), cover.scheme == "https" else { return nil }
