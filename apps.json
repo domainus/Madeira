@@ -16,14 +16,23 @@
       "localizedDescription": "Windows games on iPhone and iPad. Fork source: github.com/domainus/Madeira (earlier releases: github.com/willfaust/Madeira and github.com/camhoc/Madeira)",
       "iconURL": "https://raw.githubusercontent.com/domainus/Madeira/main/app/Madeira/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png",
       "tintColor": "#E8772E",
-      "version": "0.3.13",
-      "buildVersion": "313",
+      "version": "0.3.14",
+      "buildVersion": "314",
       "versionDate": "2026-12-26",
-      "versionDescription": "Madeira 0.3.13 Nightly (domainus fork)\n\nNew since 0.3.9 Nightly:\n- Upstream willfaust/Madeira 0.3.13 (FEX, wine, dxmt 0.3.13 + Mesa 26.2.4, new LibraryHome home screen, built-in JIT allocator/host/pool meter, EntitlementChecker, expanded AutoTuneCore, D3D12 barrier-split & nan-clean, DXMT 0100-getdata-rest-auto, 0102-temp-regs, 0103-async-pso, 0104-dyn-fast, 0105-dx11-capture)\n- DLsite, JAST USA & FANZA/DMM stores wired into LibraryHome pinning and pull-to-refresh\n- SteamGridDB custom artwork (Covers, Heroes, Transparent Logos) wired into LibraryHome, NewLook & FluxLook\n- Unifideck-compatible iroh P2P save sync with NewLook Sync Group UI and GamePatchRunner (.exe patches)\n- 21 unique fork performance wins kept alongside upstream 0.3.13 optimizations",
-      "downloadURL": "https://github.com/domainus/Madeira/releases/download/v0.3.13-nightly/Madeira.ipa",
-      "size": 302818610,
+      "versionDescription": "Madeira 0.3.14 Nightly (domainus fork)\n\nNew since 0.3.13 Nightly:\n- Fixed Game Patch Runner (.exe/.msi/.zip file picker uses .item so installers are selectable in Files, dedicated GamePatchSheet fixes sheet presentation race, background NSFileCoordinator staging for iCloud/Downloads files, external drive guard, cleaned-up description)\n- Includes full upstream willfaust/Madeira 0.3.13, DLsite/JAST/FANZA stores, SteamGridDB custom artwork, iroh P2P save sync with NewLook UI, and 21 unique fork performance wins",
+      "downloadURL": "https://github.com/domainus/Madeira/releases/download/v0.3.14-nightly/Madeira.ipa",
+      "size": 302858066,
       "minOSVersion": "18.0",
       "versions": [
+        {
+          "version": "0.3.14",
+          "buildVersion": "314",
+          "date": "2026-12-26",
+          "localizedDescription": "Madeira 0.3.14 Nightly (domainus fork)\n\nNew since 0.3.13 Nightly:\n- Fixed Game Patch Runner (.exe/.msi/.zip file picker uses .item so installers are selectable in Files, dedicated GamePatchSheet fixes sheet presentation race, background NSFileCoordinator staging for iCloud/Downloads files, external drive guard, cleaned-up description)\n- Includes full upstream willfaust/Madeira 0.3.13, DLsite/JAST/FANZA stores, SteamGridDB custom artwork, iroh P2P save sync with NewLook UI, and 21 unique fork performance wins",
+          "downloadURL": "https://github.com/domainus/Madeira/releases/download/v0.3.14-nightly/Madeira.ipa",
+          "size": 302858066,
+          "minOSVersion": "18.0"
+        },
         {
           "version": "0.3.13",
           "buildVersion": "313",
