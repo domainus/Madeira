@@ -239,6 +239,8 @@ actor GOGLinks {
 ///   and are checked (compressed MD5, size, MD5) before use.
 /// - Each file is written to a temporary name and only then renamed into place, so
 ///   an interrupted update leaves the old file.
+/// - A pause or a lost connection leaves the temporary file. The next run hashes the
+///   chunks in it and fetches only those that do not match the file list.
 /// - Paths stay inside the install folder; directory names are matched without
 ///   case, as Windows does (GOGPathResolver).
 final class GOGDownloader: @unchecked Sendable {
@@ -270,14 +272,33 @@ final class GOGDownloader: @unchecked Sendable {
     /// Installs, updates (`previous`: the installed build's files) or repairs
     /// (`verifyAll`) `files` in `folder`. Throws CancellationError when cancelled.
     func install(files: [GOGFile], build: String, links: GOGLinks, folder: URL, previous: [GOGFile]?, verifyAll: Bool,
-                 journal journalURL: URL, progress report: @escaping @Sendable (GOGDownloadProgress) -> Void) async throws -> Result {
+                 journal: URL, progress: @escaping @Sendable (GOGDownloadProgress) -> Void) async throws -> Result {
+        do {
+            return try await run(files: files, build: build, links: links, folder: folder, previous: previous, verifyAll: verifyAll,
+                                 journal: journal, progress: progress)
+        } catch let error as GOGFormatError where error == Self.continuedFileFailed {
+            // Its temporary file is gone, so this starts the file over, once.
+            return try await run(files: files, build: build, links: links, folder: folder, previous: previous, verifyAll: verifyAll,
+                                 journal: journal, progress: progress)
+        }
+    }
+
+    private static let continuedFileFailed = GOGFormatError.checksum("continued file")
+
+    private func run(files: [GOGFile], build: String, links: GOGLinks, folder: URL, previous: [GOGFile]?, verifyAll: Bool,
+                     journal journalURL: URL, progress report: @escaping @Sendable (GOGDownloadProgress) -> Void) async throws -> Result {
         let fm = FileManager.default
         try fm.createDirectory(at: folder, withIntermediateDirectories: true)
         let paths = GOGPathResolver(root: folder)
         let journal = try GOGJournal(url: journalURL, build: build)
         var result = Result()
 
-        struct Planned { var file: GOGFile; var parts: [String] }
+        struct Planned {
+            var file: GOGFile; var parts: [String]
+            /// The temporary file an interrupted run left, and which of `file.chunks` it holds.
+            var unfinished: URL?
+            var held = Set<Int>()
+        }
         var all: [Planned] = []
         var seen = Set<String>()
         for file in files {
@@ -323,21 +344,45 @@ final class GOGDownloader: @unchecked Sendable {
             if state.doneBytes != reported { report(state) }   // the last, under-32 MB stretch
         }
 
-        // Free space: what grows, plus room for the largest temporary file.
+        // What interrupted runs left: a file still needed continues, any other goes.
+        var unfinished = Self.unfinishedFiles(in: folder)
+        var onDisk: Int64 = 0
+        if !unfinished.isEmpty {
+            var state = GOGDownloadProgress(phase: .verifying)
+            var reported: UInt64 = 0
+            for i in needed.indices {
+                guard let url = unfinished.removeValue(forKey: needed[i].parts.map(GOGPathResolver.key).joined(separator: "/")) else { continue }
+                state.totalBytes = state.doneBytes + UInt64(needed[i].file.size)
+                needed[i].held = try Self.heldChunks(of: needed[i].file, in: url, progress: { bytes in
+                    state.doneBytes += UInt64(bytes)
+                    if state.doneBytes - reported >= 32 << 20 { reported = state.doneBytes; report(state) }
+                })
+                if needed[i].held.isEmpty { try? fm.removeItem(at: url); continue }
+                needed[i].unfinished = url
+                let allocated = (try? url.resourceValues(forKeys: [.fileAllocatedSizeKey]).fileAllocatedSize) ?? 0
+                onDisk += min(Int64(allocated), needed[i].file.size)
+            }
+            for url in unfinished.values { try? fm.removeItem(at: url) }
+        }
+
+        // Free space: what grows, plus room for the largest temporary file, less what
+        // unfinished files already take.
         var growth: Int64 = 0, largest: Int64 = 0
         for item in needed {
             let old = paths.existing(item.parts).flatMap { (try? fm.attributesOfItem(atPath: $0.path)[.size] as? NSNumber)?.int64Value } ?? 0
             growth += max(0, item.file.size - old)
             largest = max(largest, item.file.size)
         }
-        if let free = GOGDownloader.freeSpace(at: folder), free < growth + largest + (64 << 20) {
-            throw GOGDownloadError.diskSpace(needed: growth + largest + (64 << 20) - free)
+        if let free = GOGDownloader.freeSpace(at: folder), free < growth + largest - onDisk + (64 << 20) {
+            throw GOGDownloadError.diskSpace(needed: growth + largest - onDisk + (64 << 20) - free)
         }
 
         // Every chunk the needed files use, in the order the writer needs them.
         struct Job { var product: String; var chunk: GOGChunk }
         var order: [Job] = []
-        for item in needed { for chunk in item.file.chunks { order.append(Job(product: item.file.product, chunk: chunk)) } }
+        for item in needed {
+            for (i, chunk) in item.file.chunks.enumerated() where !item.held.contains(i) { order.append(Job(product: item.file.product, chunk: chunk)) }
+        }
         let wholeBuild = all.reduce(UInt64(0)) { total, item in total + item.file.chunks.reduce(0) { $0 + UInt64($1.compressedSize) } }
         let stillNeeded = order.reduce(UInt64(0)) { $0 + UInt64($1.chunk.compressedSize) }
         let total = max(wholeBuild, stillNeeded)
@@ -362,29 +407,41 @@ final class GOGDownloader: @unchecked Sendable {
         for item in needed {
             try Task.checkCancellation()
             let target = try paths.create(item.parts)
-            let temp = target.deletingLastPathComponent().appendingPathComponent(".\(target.lastPathComponent).madeira-part")
-            try? fm.removeItem(at: temp)
-            guard fm.createFile(atPath: temp.path, contents: nil) else { throw CocoaError(.fileWriteUnknown) }
+            let temp = item.unfinished
+                ?? target.deletingLastPathComponent().appendingPathComponent("." + target.lastPathComponent + Self.unfinishedSuffix)
+            if item.unfinished == nil {
+                try? fm.removeItem(at: temp)
+                guard fm.createFile(atPath: temp.path, contents: nil) else { throw CocoaError(.fileWriteUnknown) }
+            }
             do {
-                let handle = try FileHandle(forWritingTo: temp)
+                let handle = try FileHandle(forUpdating: temp)
                 var md5 = Insecure.MD5()
                 do {
-                    for _ in item.file.chunks {
+                    for (i, expected) in item.file.chunks.enumerated() {
+                        if item.held.contains(i) {
+                            try Task.checkCancellation()
+                            try autoreleasepool { md5.update(data: try handle.read(upToCount: expected.size) ?? Data()) }
+                            continue
+                        }
                         let data = try await chunk(position)
                         position += 1
                         try handle.write(contentsOf: data)
                         md5.update(data: data)
                     }
+                    // An unfinished file of another build can be longer than this one.
+                    if item.unfinished != nil { try handle.truncate(atOffset: UInt64(item.file.size)) }
                     try handle.close()
                 } catch { try? handle.close(); throw error }
                 if let expected = item.file.md5, !item.file.chunks.isEmpty,
                    md5.finalize().map({ String(format: "%02x", $0) }).joined() != expected {
-                    throw GOGFormatError.checksum("file")
+                    throw item.unfinished == nil ? GOGFormatError.checksum("file") : Self.continuedFileFailed
                 }
                 if fm.fileExists(atPath: target.path) { try fm.removeItem(at: target) }
                 try fm.moveItem(at: temp, to: target)
             } catch {
-                try? fm.removeItem(at: temp)
+                // After a pause or a failed chunk the file stays for the next run. After a bad
+                // checksum or a failed write (a full disk) it goes.
+                if error is GOGFormatError || error is CocoaError { try? fm.removeItem(at: temp) }
                 throw error
             }
             journal.record(item.file)
@@ -415,6 +472,55 @@ final class GOGDownloader: @unchecked Sendable {
         let important = values.volumeAvailableCapacityForImportantUsage, plain = values.volumeAvailableCapacity.map(Int64.init)
         if important == nil && plain == nil { return nil }
         return max(important ?? 0, plain ?? 0)
+    }
+
+    private static let unfinishedSuffix = ".madeira-part"
+
+    /// The temporary files under `folder`, by the path of the file each one becomes
+    /// (GOGPathResolver's spelling of its components).
+    private static func unfinishedFiles(in folder: URL) -> [String: URL] {
+        var found: [String: URL] = [:]
+        let root = folder.resolvingSymlinksInPath().path
+        // fts, not FileManager's enumerator: a game can have 100,000 files.
+        var start: [UnsafeMutablePointer<CChar>?] = [strdup(root), nil]
+        defer { free(start[0]) }
+        guard let walk = fts_open(&start, FTS_PHYSICAL | FTS_NOSTAT | FTS_NOCHDIR, nil) else { return found }
+        defer { fts_close(walk) }
+        while let entry = fts_read(walk) {
+            let length = Int(entry.pointee.fts_pathlen) - unfinishedSuffix.utf8.count
+            guard length > 0, ![FTS_D, FTS_DP].contains(Int32(entry.pointee.fts_info)),
+                  strcmp(entry.pointee.fts_path + length, unfinishedSuffix) == 0 else { continue }
+            let path = String(cString: entry.pointee.fts_path)
+            var parts = path.dropFirst(root.count).split(separator: "/").map(String.init)
+            let name = parts.removeLast()
+            guard name.hasPrefix("."), name.count > unfinishedSuffix.count + 1 else { continue }
+            parts.append(String(name.dropFirst().dropLast(unfinishedSuffix.count)))
+            found[parts.map(GOGPathResolver.key).joined(separator: "/")] = URL(fileURLWithPath: path)
+        }
+        return found
+    }
+
+    /// Removes what interrupted downloads left in an installed game's folder.
+    static func removeUnfinishedFiles(in folder: URL) {
+        for url in unfinishedFiles(in: folder).values { try? FileManager.default.removeItem(at: url) }
+    }
+
+    /// Which of the file's chunks an unfinished copy holds, by their MD5.
+    private static func heldChunks(of file: GOGFile, in url: URL, progress: (Int) -> Void) throws -> Set<Int> {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return [] }
+        defer { try? handle.close() }
+        var held = Set<Int>()
+        for (i, chunk) in file.chunks.enumerated() {
+            try Task.checkCancellation()
+            let read: Int = autoreleasepool {
+                guard let data = try? handle.read(upToCount: chunk.size) else { return 0 }
+                if data.count == chunk.size, GOGCodec.md5(data) == chunk.md5 { held.insert(i) }
+                return data.count
+            }
+            guard read == chunk.size else { break }
+            progress(read)
+        }
+        return held
     }
 
     /// Whether the file on disk holds exactly these chunks.

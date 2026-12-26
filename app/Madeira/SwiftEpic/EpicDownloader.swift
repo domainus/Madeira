@@ -43,6 +43,8 @@ enum EpicDownloadError: LocalizedError {
 ///   beyond it, until its last use.
 /// - Each file is written to a temporary name, checked against its SHA-1 and only
 ///   then renamed into place, so an interrupted update leaves the old file.
+/// - A pause or a lost connection leaves the temporary file. The next run hashes the
+///   chunks in it and fetches only those that do not match the manifest.
 /// - Paths stay inside the install folder; directory names are matched without
 ///   case, as Windows does.
 final class EpicDownloader: @unchecked Sendable {
@@ -77,8 +79,23 @@ final class EpicDownloader: @unchecked Sendable {
     /// Installs, updates (`previous` is the installed build) or repairs (`verifyAll`)
     /// the files of `manifest` in `folder`. Throws CancellationError when cancelled.
     func install(manifest: EpicManifest, baseURLs: [URL], secrets: [String: String], folder: URL,
-                 previous: EpicManifest?, verifyAll: Bool, journal journalURL: URL,
-                 progress report: @escaping @Sendable (EpicDownloadProgress) -> Void) async throws -> Result {
+                 previous: EpicManifest?, verifyAll: Bool, journal: URL,
+                 progress: @escaping @Sendable (EpicDownloadProgress) -> Void) async throws -> Result {
+        do {
+            return try await run(manifest: manifest, baseURLs: baseURLs, secrets: secrets, folder: folder, previous: previous,
+                                 verifyAll: verifyAll, journal: journal, progress: progress)
+        } catch let error as EpicFormatError where error == Self.continuedFileFailed {
+            // Its temporary file is gone, so this starts the file over, once.
+            return try await run(manifest: manifest, baseURLs: baseURLs, secrets: secrets, folder: folder, previous: previous,
+                                 verifyAll: verifyAll, journal: journal, progress: progress)
+        }
+    }
+
+    private static let continuedFileFailed = EpicFormatError.checksum("continued file")
+
+    private func run(manifest: EpicManifest, baseURLs: [URL], secrets: [String: String], folder: URL,
+                     previous: EpicManifest?, verifyAll: Bool, journal journalURL: URL,
+                     progress report: @escaping @Sendable (EpicDownloadProgress) -> Void) async throws -> Result {
         guard !baseURLs.isEmpty else { throw EpicDownloadError.noServers }
         let fm = FileManager.default
         try fm.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -87,7 +104,12 @@ final class EpicDownloader: @unchecked Sendable {
         var result = Result()
 
         // Which files to write.
-        struct Planned { var file: EpicFileEntry; var parts: [String] }
+        struct Planned {
+            var file: EpicFileEntry; var parts: [String]
+            /// The temporary file an interrupted run left, and which of `file.parts` it holds.
+            var unfinished: URL?
+            var held = Set<Int>()
+        }
         var all: [Planned] = []
         for file in manifest.files where file.symlinkTarget.isEmpty {
             guard let parts = EpicManifest.components(file.name) else { throw EpicFormatError.unsafePath }
@@ -125,12 +147,34 @@ final class EpicDownloader: @unchecked Sendable {
             }
         }
 
+        // What interrupted runs left: a file still needed continues, any other goes.
+        var unfinished = Self.unfinishedFiles(in: folder)
+        var onDisk: Int64 = 0
+        if !unfinished.isEmpty {
+            var state = EpicDownloadProgress(phase: .verifying)
+            var reported: UInt64 = 0
+            for i in needed.indices {
+                guard let url = unfinished.removeValue(forKey: needed[i].parts.map(EpicPathResolver.key).joined(separator: "/")) else { continue }
+                state.totalBytes = state.doneBytes + UInt64(needed[i].file.size)
+                // Progress at most every 32 MB: each report is a hop to the main actor.
+                needed[i].held = try Self.heldParts(of: needed[i].file, in: url, chunks: manifest.chunks, progress: { bytes in
+                    state.doneBytes += UInt64(bytes)
+                    if state.doneBytes - reported >= 32 << 20 { reported = state.doneBytes; report(state) }
+                })
+                if needed[i].held.isEmpty { try? fm.removeItem(at: url); continue }
+                needed[i].unfinished = url
+                let allocated = (try? url.resourceValues(forKeys: [.fileAllocatedSizeKey]).fileAllocatedSize) ?? 0
+                onDisk += min(Int64(allocated), needed[i].file.size)
+            }
+            for url in unfinished.values { try? fm.removeItem(at: url) }
+        }
+
         // Chunks the needed files use: their first-use order and use counts.
         var order: [EpicGUID] = []
         var position: [EpicGUID: Int] = [:]
         var uses: [EpicGUID: Int] = [:]
         for item in needed {
-            for part in item.file.parts {
+            for (i, part) in item.file.parts.enumerated() where !item.held.contains(i) {
                 guard let info = manifest.chunks[part.guid], UInt64(part.offset) + UInt64(part.size) <= UInt64(info.windowSize) else {
                     throw EpicFormatError.unsupported("file part without its chunk")
                 }
@@ -139,7 +183,8 @@ final class EpicDownloader: @unchecked Sendable {
             }
         }
 
-        // Free space: what grows, plus room for the largest temporary file.
+        // Free space: what grows, plus room for the largest temporary file, less what
+        // unfinished files already take.
         var growth: Int64 = 0, largest: Int64 = 0
         for item in needed {
             let old = paths.existing(item.parts).flatMap { (try? fm.attributesOfItem(atPath: $0.path)[.size] as? NSNumber)?.int64Value } ?? 0
@@ -150,8 +195,8 @@ final class EpicDownloader: @unchecked Sendable {
         // counts). Some volumes report zero for the important-usage estimate although they
         // have free blocks, so the plain capacity is the fallback (ported from
         // willfaust/Madeira#207, iediot).
-        if let free = Self.freeSpace(at: folder), free < growth + largest + (64 << 20) {
-            throw EpicDownloadError.diskSpace(needed: growth + largest + (64 << 20) - free)
+        if let free = Self.freeSpace(at: folder), free < growth + largest - onDisk + (64 << 20) {
+            throw EpicDownloadError.diskSpace(needed: growth + largest - onDisk + (64 << 20) - free)
         }
 
         // Progress covers the whole build, as the Steam downloader's does: what files already
@@ -209,27 +254,41 @@ final class EpicDownloader: @unchecked Sendable {
         for item in needed {
             try Task.checkCancellation()
             let target = try paths.create(item.parts)
-            let temp = target.deletingLastPathComponent().appendingPathComponent(".\(target.lastPathComponent).madeira-part")
-            try? fm.removeItem(at: temp)
-            guard fm.createFile(atPath: temp.path, contents: nil) else { throw CocoaError(.fileWriteUnknown) }
+            let temp = item.unfinished
+                ?? target.deletingLastPathComponent().appendingPathComponent("." + target.lastPathComponent + Self.unfinishedSuffix)
+            if item.unfinished == nil {
+                try? fm.removeItem(at: temp)
+                guard fm.createFile(atPath: temp.path, contents: nil) else { throw CocoaError(.fileWriteUnknown) }
+            }
             do {
-                let handle = try FileHandle(forWritingTo: temp)
+                let handle = try FileHandle(forUpdating: temp)
                 var sha = Insecure.SHA1()
                 do {
-                    for part in item.file.parts {
+                    for (i, part) in item.file.parts.enumerated() {
+                        if item.held.contains(i) {
+                            try Task.checkCancellation()
+                            try autoreleasepool { sha.update(data: try handle.read(upToCount: Int(part.size)) ?? Data()) }
+                            continue
+                        }
                         let data = try await chunk(part.guid)
                         let slice = data.subdata(in: Int(part.offset)..<Int(part.offset + part.size))
                         try handle.write(contentsOf: slice)
                         sha.update(data: slice)
                         try release(part.guid, data)
                     }
+                    // An unfinished file of another build can be longer than this one.
+                    if item.unfinished != nil { try handle.truncate(atOffset: UInt64(item.file.size)) }
                     try handle.close()
                 } catch { try? handle.close(); throw error }
-                if item.file.size > 0, Data(sha.finalize()) != item.file.sha1 { throw EpicFormatError.checksum("file") }
+                if item.file.size > 0, Data(sha.finalize()) != item.file.sha1 {
+                    throw item.unfinished == nil ? EpicFormatError.checksum("file") : Self.continuedFileFailed
+                }
                 if fm.fileExists(atPath: target.path) { try fm.removeItem(at: target) }
                 try fm.moveItem(at: temp, to: target)
             } catch {
-                try? fm.removeItem(at: temp)
+                // After a pause or a failed chunk the file stays for the next run. After a bad
+                // checksum or a failed write (a full disk) it goes.
+                if error is EpicFormatError || error is CocoaError { try? fm.removeItem(at: temp) }
                 throw error
             }
             journal.record(item.file)
@@ -249,6 +308,61 @@ final class EpicDownloader: @unchecked Sendable {
         journal.finish()
         result.bytesFetched = meter.fetchedThisRun
         return result
+    }
+
+    private static let unfinishedSuffix = ".madeira-part"
+
+    /// The temporary files under `folder`, by the path of the file each one becomes
+    /// (EpicPathResolver's spelling of its components).
+    private static func unfinishedFiles(in folder: URL) -> [String: URL] {
+        var found: [String: URL] = [:]
+        let root = folder.resolvingSymlinksInPath().path
+        // fts, not FileManager's enumerator: a game can have 100,000 files.
+        var start: [UnsafeMutablePointer<CChar>?] = [strdup(root), nil]
+        defer { free(start[0]) }
+        guard let walk = fts_open(&start, FTS_PHYSICAL | FTS_NOSTAT | FTS_NOCHDIR, nil) else { return found }
+        defer { fts_close(walk) }
+        while let entry = fts_read(walk) {
+            let length = Int(entry.pointee.fts_pathlen) - unfinishedSuffix.utf8.count
+            guard length > 0, ![FTS_D, FTS_DP].contains(Int32(entry.pointee.fts_info)),
+                  strcmp(entry.pointee.fts_path + length, unfinishedSuffix) == 0 else { continue }
+            let path = String(cString: entry.pointee.fts_path)
+            var parts = path.dropFirst(root.count).split(separator: "/").map(String.init)
+            let name = parts.removeLast()
+            guard name.hasPrefix("."), name.count > unfinishedSuffix.count + 1 else { continue }
+            parts.append(String(name.dropFirst().dropLast(unfinishedSuffix.count)))
+            found[parts.map(EpicPathResolver.key).joined(separator: "/")] = URL(fileURLWithPath: path)
+        }
+        return found
+    }
+
+    /// Removes what interrupted downloads left in an installed game's folder.
+    static func removeUnfinishedFiles(in folder: URL) {
+        for url in unfinishedFiles(in: folder).values { try? FileManager.default.removeItem(at: url) }
+    }
+
+    /// Which of the file's parts an unfinished copy holds. The manifest has a SHA-1 for each
+    /// chunk, not for a piece of one, so a part that is not a whole chunk never counts.
+    private static func heldParts(of file: EpicFileEntry, in url: URL, chunks: [EpicGUID: EpicChunkInfo],
+                                  progress: (Int) -> Void) throws -> Set<Int> {
+        guard let handle = try? FileHandle(forReadingFrom: url), let end = try? handle.seekToEnd() else { return [] }
+        defer { try? handle.close() }
+        var held = Set<Int>()
+        var offset: UInt64 = 0
+        for (i, part) in file.parts.enumerated() {
+            try Task.checkCancellation()
+            let start = offset
+            offset += UInt64(part.size)
+            guard offset <= end else { break }
+            guard part.size > 0, part.offset == 0, let info = chunks[part.guid], part.size == info.windowSize else { continue }
+            let same = autoreleasepool {
+                guard (try? handle.seek(toOffset: start)) != nil, let data = try? handle.read(upToCount: Int(part.size)) else { return false }
+                return data.count == Int(part.size) && EpicCodec.sha1(data) == info.sha1
+            }
+            if same { held.insert(i) }
+            progress(Int(part.size))
+        }
+        return held
     }
 
     /// One chunk from the CDN, retried on the next base URL after a failure.

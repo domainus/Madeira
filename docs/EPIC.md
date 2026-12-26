@@ -31,10 +31,16 @@ unsupported formats and verifies downloaded chunks and assembled files.
 
 Installs use `drive_c/Program Files/Epic Games/<folder>`. Paths are checked against
 that folder. Downloads spool to disk and check free space before assembly.
-Pause keeps finished files. A journal lets Resume skip finished files. Update
-keeps files that the installed and new manifests identify as unchanged. Repair
-checks every installed file's hash. Cancel removes a partial first install;
-it stops an update or repair without deleting the installed game.
+Pause keeps finished files, and a journal lets Resume skip them. The file a pause
+or a lost connection stopped stays under its temporary name
+(`.<name>.madeira-part`): the next run hashes its chunks and fetches only those that
+do not match the manifest. A piece of a chunk has no hash of its own, so it is
+always fetched again. A temporary file that no file needs any more is removed when
+the next download starts. If the finished file fails its hash after that, it starts
+over once. Update keeps files that the installed and new manifests identify as
+unchanged. Repair checks every installed file's hash. Cancel removes a partial first
+install; it stops an update or repair without deleting the installed game, and
+removes its temporary file.
 
 Epic and Steam use the same background-download helper with separate task
 identifiers. Downloads pause for a game session. Background work depends on iOS
@@ -100,6 +106,9 @@ save snapshots without content keys are not supported.
 downloader. Local fixtures cover plain and encrypted builds, JSON manifests,
 CDN fallback, pause/resume, update, repair, wrong keys, and hostile input. Install
 `cryptography` in the test environment to include encrypted fixtures.
+
+`python3 tests/host/check-store-resume.py` interrupts Epic, GOG and EA downloads from
+a local server (macOS) and checks the files and how much was fetched again.
 
 `LEGENDARY_SRC=/path/to/legendary python3 tests/host/check-epic-cloud.py` compiles
 the production shared reader and cloud code. It checks sync decisions and folder

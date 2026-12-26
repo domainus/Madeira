@@ -57,7 +57,11 @@ the network, a file's transfer waits once 4 MB of it are still to be written, so
 memory does not grow with the size of the build. Paths
 are checked against the game's folder. Each file is written to a temporary name
 and then renamed into place. Free space is checked before any file is fetched.
-Pause keeps finished files, and a journal lets Resume skip them. Update keeps
+When a connection drops, the file goes on from the last byte that arrived, as long as
+the server still names the same archive (its size and ETag); an attempt that brings
+nothing new counts towards the limit of four. A file whose bytes turn out wrong is
+fetched once more, and then the download fails. Pause keeps finished files, and a
+journal lets Resume skip them; the files that were being fetched start over. Update keeps
 files whose CRC and size are unchanged and deletes files the new build no
 longer has. Repair checks every installed file's CRC. Cancel removes a partial
 first install; it stops an update or repair without deleting the game.
@@ -140,6 +144,9 @@ block type, fed whole and a few bytes at a time, with damaged, cut and
 overlong streams. On macOS it also compiles `EADownloader.swift` and installs a
 small build from a local server, and checks that a transfer keeps to the speed
 of a slow reader.
+
+`python3 tests/host/check-store-resume.py` interrupts Epic, GOG and EA downloads from
+a local server (macOS) and checks the files and how much was fetched again.
 
 `python3 tests/host/check-ea-store.py` runs static checks: licence headers,
 every EA source in the Xcode project, the device-only Keychain item, no token or

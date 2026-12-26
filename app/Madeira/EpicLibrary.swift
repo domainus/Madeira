@@ -83,6 +83,8 @@ struct EpicInstalledGame: Codable, Sendable {
     @Published private(set) var downloads: [String: Download] = [:]
     private var queue: [String] = []
     private var active: (app: String, task: Task<Void, Never>)?
+    /// Files being deleted after a cancel; the app's next download waits for them.
+    private var cleanups: [String: Task<Void, Never>] = [:]
     private var inSession = false
     private var resumeAfterSession = Set<String>()
     private var resumeAfterBackground = Set<String>()
@@ -319,15 +321,22 @@ struct EpicInstalledGame: Codable, Sendable {
     }
 
     /// Stops a download. A first install also loses its partial files; an update
-    /// or a repair is only stopped.
+    /// or a repair loses only its unfinished file.
     func cancel(_ app: String) {
         let running = active?.app == app ? active?.task : nil
         let firstInstall = installed[app] == nil
         pause(app)
         downloads[app] = nil
+        if let record = installed[app] {
+            let folder = Self.drive.appendingPathComponent(record.folder, isDirectory: true)
+            cleanups[app] = Task.detached(priority: .utility) {
+                await running?.value
+                EpicDownloader.removeUnfinishedFiles(in: folder)
+            }
+        }
         guard firstInstall, let game = game(app) else { return }
         let folder = Self.drive.appendingPathComponent(Self.installRoot).appendingPathComponent(game.folderName)
-        Task {
+        cleanups[app] = Task {
             await running?.value
             try? FileManager.default.removeItem(at: folder)
             try? FileManager.default.removeItem(at: Self.journalURL(app))
@@ -338,13 +347,15 @@ struct EpicInstalledGame: Codable, Sendable {
     /// Deletes the game's files and its library entry (its per-game settings).
     func uninstall(_ app: String) {
         guard let record = installed[app], !inSession, !EpicCloud.shared.isBusy else { return }
+        let running = active?.app == app ? active?.task : nil
         pause(app); downloads[app] = nil
         installed[app] = nil
         writeInstalled()
         LibraryModel.shared.removeEpic(appName: app)
         let folder = Self.drive.appendingPathComponent(record.folder, isDirectory: true)
         let manifest = Self.manifestURL(app), journal = Self.journalURL(app)
-        Task.detached(priority: .utility) {
+        cleanups[app] = Task.detached(priority: .utility) {
+            await running?.value
             try? FileManager.default.removeItem(at: folder)
             try? FileManager.default.removeItem(at: manifest)
             try? FileManager.default.removeItem(at: journal)
@@ -358,6 +369,7 @@ struct EpicInstalledGame: Codable, Sendable {
         downloads[app]?.state = .active
         let task = Task { @MainActor [weak self] in
             guard let self else { return }
+            await self.cleanups.removeValue(forKey: app)?.value
             await self.run(app)
         }
         active = (app, task)
