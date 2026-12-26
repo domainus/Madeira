@@ -392,6 +392,7 @@ struct mad_device {
     unsigned nsrv, nsrv_cap;
     struct mad_resource **uav_res;   /* written through descriptors; resident read+write */
     unsigned nuav, nuav_cap;
+    volatile LONG view_gen;          /* counts changes of srv_res / uav_res (mad_use_views_held) */
     /* ml880: one residency set on the queue holds every buffer and texture
      * ever created; committed before the next submission whenever it grew.
      * The 256-per-draw useResource lists stay as a belt for older systems. */
@@ -1234,6 +1235,7 @@ static void mad_view_list_add(struct mad_device *d, int uav, struct mad_resource
     AcquireSRWLockExclusive(&d->list_lock);
     if (!*slot && mad_grow((void **)arr, cap, *n + 1, sizeof **arr)) {
         (*arr)[*n] = r; *slot = ++*n;
+        InterlockedIncrement(&d->view_gen);
     }
     ReleaseSRWLockExclusive(&d->list_lock);
 }
@@ -1247,6 +1249,7 @@ static void mad_view_list_del(struct mad_device *d, int uav, struct mad_resource
     arr[i] = last;
     if (uav) last->uav_slot = i + 1; else last->srv_slot = i + 1;
     *slot = 0;
+    InterlockedIncrement(&d->view_gen);
 }
 
 DEFINE_GUID(IID_IMTLDXGIDevice, 0x6bfa1657, 0x9cb1, 0x471a, 0xa4, 0xfb, 0x7c, 0xac, 0xf8, 0xa8, 0x12, 0x07);
@@ -2222,6 +2225,9 @@ struct mad_exec {
     /* resources already declared (useResource) on the current encoder, see mad_use_seen */
     obj_handle_t ud_enc; unsigned ud_n, ud_committed;
     struct { obj_handle_t h; UINT32 usage, stages; } ud[96];
+    /* What ud_enc was told in full, as a mask of MAD_USE_SET_*: the list's root
+     * resources, and the device's view lists as they were at ud_view_gen. */
+    unsigned ud_roots, ud_views; LONG ud_view_gen;
     /* madeira-bcd: GPU fault attribution (mad_fault_*), only after a first fault */
     struct mad_pso *cenc_pso;   /* the one pipeline the open compute encoder runs */
     unsigned cenc_seq;          /* its label's C#<seq> */
@@ -2660,6 +2666,7 @@ static void exec_end(struct mad_exec *e) {
     }
     if (e->benc) { MTLCommandEncoder_endEncoding(e->benc); e->benc = 0; }
     if (e->cenc) { MTLCommandEncoder_endEncoding(e->cenc); e->cenc = 0; }
+    e->ud_enc = 0;   /* the next encoder may get the same handle and has been told nothing */
     if (cdraws && g_capture_on) mad_capture_pass(e, crt, cn, crtp, cdepth, &cdp, cseq, cdraws);   /* ml1098: after the pass, before anything else */
     if (e->nic) mad_ic_encode(e);   /* madeira-bcd: ind-count, the argument records this encoder consumed */
 }
@@ -8361,18 +8368,17 @@ static void mad_capture_flush(struct mad_device *d) {
  * its encoder, although a declaration holds for the rest of the encoder; each
  * is an Objective-C call on the unix side inside the replay the game's render
  * thread waits for. mad_use_seen returns 1 when `h` is already declared on
- * `enc` with at least this usage and these stages. Encoders stay alive until
- * the replay's autorelease pool drains, so a handle is never reused within a
- * list. madeira.cfg use-dedup = 0 restores a declaration per call. */
+ * `enc` with at least this usage and these stages. exec_end forgets the
+ * encoder: Metal can hand its address out again. madeira.cfg use-dedup = 0
+ * restores a declaration per call. */
 static volatile LONG g_es_use_skipped;
 static int g_use_dedup = -1;
 /* A draw's declarations count only once its chain has been encoded: a draw
  * that returns early leaves them uncommitted, and the next begin drops them. */
 static void mad_use_begin(struct mad_exec *e, obj_handle_t enc) {
-    if (e->ud_enc != enc) { e->ud_enc = enc; e->ud_n = e->ud_committed = 0; }
+    if (e->ud_enc != enc) { e->ud_enc = enc; e->ud_n = e->ud_committed = 0; e->ud_roots = e->ud_views = 0; }
     else e->ud_n = e->ud_committed;
 }
-static void mad_use_commit(struct mad_exec *e) { e->ud_committed = e->ud_n; }
 static int mad_use_seen(struct mad_exec *e, obj_handle_t enc, obj_handle_t h, UINT32 usage, UINT32 stages) {
     unsigned i;
     if (g_use_dedup < 0) g_use_dedup = mad_cfg_int_pe("use-dedup", 1) ? 1 : 0;
@@ -8386,6 +8392,32 @@ static int mad_use_seen(struct mad_exec *e, obj_handle_t enc, obj_handle_t h, UI
         e->ud[e->ud_n].h = h; e->ud[e->ud_n].usage = usage; e->ud[e->ud_n].stages = stages; e->ud_n++;
     }
     return 0;
+}
+/* The list's root resources and the device's view lists are the same at every
+ * draw, so they are walked once per encoder and stage set, not once per draw:
+ * up to 256 lookups each, and past the capacity of ud a declaration for every
+ * entry again. Anything else declares it all again, as every draw used to: a
+ * new encoder, a view added or removed since (view_gen), other stages, a walk
+ * the 256-command limit cut short, use-dedup = 0 or use-once = 0. */
+enum { MAD_USE_SET_PLAIN = 1, MAD_USE_SET_MESH = 2 };   /* vertex + fragment (or compute); object + mesh + fragment */
+static int g_use_once = -1;
+static int mad_use_once_on(void) {
+    if (g_use_once < 0) {
+        g_use_once = mad_cfg_int_pe("use-once", 1) ? 1 : 0;   /* viewed textures are declared once per encoder; 0 = by every draw, as before */
+        d3d12_log("[madeira-d3d12] use-once = %d (madeira.cfg; 0 declares every viewed texture at every draw)\n", g_use_once);
+    }
+    return g_use_once && g_use_dedup > 0;
+}
+static int mad_use_roots_held(const struct mad_exec *e, unsigned set) { return (e->ud_roots & set) && mad_use_once_on(); }
+static int mad_use_views_held(const struct mad_exec *e, unsigned set, LONG gen) { return (e->ud_views & set) && e->ud_view_gen == gen && mad_use_once_on(); }
+/* roots, views: this draw walked them to the end; gen: view_gen from before the walk */
+static void mad_use_commit(struct mad_exec *e, unsigned set, int roots, int views, LONG gen) {
+    e->ud_committed = e->ud_n;
+    if (roots) e->ud_roots |= set;
+    if (views) {
+        if (e->ud_view_gen != gen) { e->ud_views = 0; e->ud_view_gen = gen; }
+        e->ud_views |= set;
+    }
 }
 
 /* madeira-bcd: skip-ps / skip-ps-cycle (see g_skip_ps_tok). Names are split on
@@ -8870,6 +8902,7 @@ tess_go:
 #undef MAD_SETBUF
     /* ml1130: no 8 KB clear per draw; each entry is zeroed as it is used */
     const UINT32 use_stages = (UINT32)((gsemu || tv) ? (WMTRenderStageObject | WMTRenderStageMesh | WMTRenderStageFragment) : (WMTRenderStageVertex | WMTRenderStageFragment));
+    const unsigned use_set = (gsemu || tv) ? MAD_USE_SET_MESH : MAD_USE_SET_PLAIN;
     mad_use_begin(e, e->renc);
 #define MAD_USE_U(h, u) do { if ((h) && nur < 256 && !mad_use_seen(e, e->renc, (h), (UINT32)(u), use_stages)) { \
         memset(&ur[nur], 0, sizeof ur[nur]); ur[nur].type = WMTRenderCommandUseResource; ur[nur].resource = (h); \
@@ -8882,10 +8915,12 @@ tess_go:
         for (i = 0; i < 16; i++) if (e->vb[i].res) MAD_USE(e->vb[i].res->buffer);
         if (e->ib) MAD_USE(e->ib->buffer);
     }
-    for (i = e->l->nused > 64 ? e->l->nused - 64 : 0; i < e->l->nused; i++) {
+    const int roots_held = mad_use_roots_held(e, use_set);
+    for (i = e->l->nused > 64 ? e->l->nused - 64 : 0; !roots_held && i < e->l->nused; i++) {
         struct mad_resource *r = e->l->used[i];
         if (r) MAD_USE(r->texture ? r->texture : r->buffer);
     }
+    const int roots_done = !roots_held && nur < 256;
     /* ml1060: with a residency set (ml880) these two loops are a fallback, and once
      * the application has more than 256 viewed resources they are not even that:
      * the list saturates on the FIRST 256 SRVs, an arbitrary subset, and the UAV
@@ -8893,7 +8928,9 @@ tess_go:
      * 256 useResource commands (MTLResourceListAddResource was ~2 % of all CPU
      * samples, 26,000 draws per 600 lists). Skip them exactly when they are
      * meaningless; small applications keep the old behaviour. */
-    const int ml1060_skip_lists = dev->resset && dev->nsrv > 256;   /* ml1302: the lists themselves are declared right before the encode */
+    const LONG view_gen = __atomic_load_n(&dev->view_gen, __ATOMIC_ACQUIRE);
+    const int ml1060_skip_lists = (dev->resset && dev->nsrv > 256) || mad_use_views_held(e, use_set, view_gen);   /* ml1302: the lists themselves are declared right before the encode */
+    int views_done = 0;
     if (dev->nsrv > 190 && !said_trunc++)
         d3d12_log("[madeira-d3d12] residency list truncated at 256 per draw (%u views); a real residency set is owed\n", dev->nsrv);
     InterlockedExchangeAdd(&g_es_use_n, (LONG)nur);   /* madeira-bcd: encode split */
@@ -9097,6 +9134,7 @@ tess_go:
             struct mad_resource *r = dev->uav_res[i];
             if (r) MAD_USE_DL(r->texture ? r->texture : r->buffer, WMTResourceUsageRead | WMTResourceUsageWrite);
         }
+        views_done = nur < 256;
 #undef MAD_USE_DL
         if (dl_head) {   /* after the pipeline, before every draw command of this batch */
             dl_tail->next.ptr = c_pso.next.ptr;
@@ -9130,7 +9168,7 @@ tess_go:
      * one is never left queued, so Metal holds it as soon as it was chosen. */
     if (c_pso.type == WMTRenderCommandSetPSO && !tv && c_pso.pso != e->pso->rps) mad_eb_flush_cur(EBF_VARIANT);
     if (ml1302_held) { mad_eb_flush_cur(EBF_OTHER); ReleaseSRWLockShared(&dev->list_lock); }   /* ml1302: the batch is encoded */
-    mad_use_commit(e);   /* this draw's useResource entries reached the encoder */
+    mad_use_commit(e, use_set, roots_done, views_done, view_gen);   /* this draw's useResource entries reached the encoder */
 #undef MAD_APPEND
     e->draws++; e->pass_draws++;   /* ml1098 */
     if (e->nrt && e->rt[0] && e->rtp[0].layers > 1) {   /* ml926: layered draws */
@@ -10020,14 +10058,18 @@ static void exec_dispatch(struct mad_exec *e, const struct mad_cmd *c) {
         ur[nur].usage = (u); MAD_APPEND(&ur[nur]); nur++; } } while (0)
     if (e->srv) MAD_CUSE(e->srv->buffer, WMTResourceUsageRead);
     if (e->smp) MAD_CUSE(e->smp->buffer, WMTResourceUsageRead);
-    for (i = e->l->nused > 64 ? e->l->nused - 64 : 0; i < e->l->nused; i++) {
+    const int roots_held = mad_use_roots_held(e, MAD_USE_SET_PLAIN);
+    for (i = e->l->nused > 64 ? e->l->nused - 64 : 0; !roots_held && i < e->l->nused; i++) {
         struct mad_resource *r = e->l->used[i];
         if (r) MAD_CUSE(r->texture ? r->texture : r->buffer, (enum WMTResourceUsage)(WMTResourceUsageRead | WMTResourceUsageWrite));
     }
-    const int ml1060_cskip = dev->resset && dev->nsrv > 256;   /* same reasoning as exec_draw */
+    const int roots_done = !roots_held && nur < 256;
+    const LONG view_gen = __atomic_load_n(&dev->view_gen, __ATOMIC_ACQUIRE);
+    const int ml1060_cskip = (dev->resset && dev->nsrv > 256) || mad_use_views_held(e, MAD_USE_SET_PLAIN, view_gen);   /* same reasoning as exec_draw */
     if (!ml1060_cskip) AcquireSRWLockShared(&dev->list_lock);
     for (i = 0; !ml1060_cskip && i < dev->nsrv && nur < 256; i++) { struct mad_resource *r = dev->srv_res[i]; if (r) MAD_CUSE(r->texture ? r->texture : r->buffer, WMTResourceUsageRead); }
     for (i = 0; !ml1060_cskip && i < dev->nuav && nur < 256; i++) { struct mad_resource *r = dev->uav_res[i]; if (r) MAD_CUSE(r->texture ? r->texture : r->buffer, (enum WMTResourceUsage)(WMTResourceUsageRead | WMTResourceUsageWrite)); }
+    const int views_done = !ml1060_cskip && nur < 256;
     InterlockedExchangeAdd(&g_es_use_n, (LONG)nur);   /* madeira-bcd: encode split */
 #undef MAD_CUSE
     if (c->kind == MC_DISPATCH_INDIRECT) {
@@ -10046,7 +10088,7 @@ static void exec_dispatch(struct mad_exec *e, const struct mad_cmd *c) {
 #undef MAD_APPEND
     MTLComputeCommandEncoder_encodeCommands(e->cenc, (const struct wmtcmd_base *)&c_pso);
     if (!ml1060_cskip) { mad_eb_flush_cur(EBF_OTHER); ReleaseSRWLockShared(&dev->list_lock); }   /* ml1302: held until the batch is encoded, see exec_draw */
-    mad_use_commit(e);
+    mad_use_commit(e, MAD_USE_SET_PLAIN, roots_done, views_done, view_gen);
     e->draws++;
     if (g_capture_on && g_cap_uav) mad_capture_dispatch_outputs(e, c);   /* madeira-bcd: contact sheets */
     if (e->ncap_after_buf) {   /* ml922 */
