@@ -16,14 +16,23 @@
       "localizedDescription": "Windows games on iPhone and iPad. Fork source: github.com/domainus/Madeira (earlier releases: github.com/willfaust/Madeira and github.com/camhoc/Madeira)",
       "iconURL": "https://raw.githubusercontent.com/domainus/Madeira/main/app/Madeira/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png",
       "tintColor": "#E8772E",
-      "version": "0.3.14",
-      "buildVersion": "314",
+      "version": "0.3.15",
+      "buildVersion": "315",
       "versionDate": "2026-12-26",
-      "versionDescription": "Madeira 0.3.14 Nightly (domainus fork)\n\nNew since 0.3.13 Nightly:\n- Fixed Game Patch Runner (.exe/.msi/.zip file picker uses .item so installers are selectable in Files, dedicated GamePatchSheet fixes sheet presentation race, background NSFileCoordinator staging for iCloud/Downloads files, external drive guard, cleaned-up description)\n- Includes full upstream willfaust/Madeira 0.3.13, DLsite/JAST/FANZA stores, SteamGridDB custom artwork, iroh P2P save sync with NewLook UI, and 21 unique fork performance wins",
-      "downloadURL": "https://github.com/domainus/Madeira/releases/download/v0.3.14-nightly/Madeira.ipa",
-      "size": 302858066,
+      "versionDescription": "Madeira 0.3.15 Nightly (domainus fork)\n\nNew in 0.3.15 Nightly:\n- Bulletproof Game Patch Runner: uses direct UIKit UIDocumentPickerViewController(asCopy: true) over Game details so .exe/.msi/.zip/.7z patches in Downloads or iCloud Drive are always selectable and staged cleanly on APFS, plus cleaned-up description copy\n- Full upstream willfaust/Madeira 0.3.13 (FEX, wine, dxmt 0.3.13 + Mesa 26.2.4, LibraryHome, built-in JIT allocator/host/pool meter, EntitlementChecker, expanded AutoTuneCore, D3D12 barrier-split & nan-clean, DXMT 0100-0105)\n- DLsite, JAST USA & FANZA/DMM stores, SteamGridDB custom artwork (Covers, Heroes, Logos), iroh P2P save sync with NewLook UI, and 21 unique fork performance wins",
+      "downloadURL": "https://github.com/domainus/Madeira/releases/download/v0.3.15-nightly/Madeira-0.3.15-nightly.ipa",
+      "size": 302882920,
       "minOSVersion": "18.0",
       "versions": [
+        {
+          "version": "0.3.15",
+          "buildVersion": "315",
+          "date": "2026-12-26",
+          "localizedDescription": "Madeira 0.3.15 Nightly (domainus fork)\n\nNew in 0.3.15 Nightly:\n- Bulletproof Game Patch Runner: uses direct UIKit UIDocumentPickerViewController(asCopy: true) over Game details so .exe/.msi/.zip/.7z patches in Downloads or iCloud Drive are always selectable and staged cleanly on APFS, plus cleaned-up description copy\n- Full upstream willfaust/Madeira 0.3.13 (FEX, wine, dxmt 0.3.13 + Mesa 26.2.4, LibraryHome, built-in JIT allocator/host/pool meter, EntitlementChecker, expanded AutoTuneCore, D3D12 barrier-split & nan-clean, DXMT 0100-0105)\n- DLsite, JAST USA & FANZA/DMM stores, SteamGridDB custom artwork (Covers, Heroes, Logos), iroh P2P save sync with NewLook UI, and 21 unique fork performance wins",
+          "downloadURL": "https://github.com/domainus/Madeira/releases/download/v0.3.15-nightly/Madeira-0.3.15-nightly.ipa",
+          "size": 302882920,
+          "minOSVersion": "18.0"
+        },
         {
           "version": "0.3.14",
           "buildVersion": "314",
