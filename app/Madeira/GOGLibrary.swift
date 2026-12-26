@@ -135,7 +135,11 @@ struct GOGInstalledGame: Codable, Sendable {
             .trimmingCharacters(in: CharacterSet(charactersIn: ". ").union(.whitespaces))
         return cleaned.isEmpty ? "game" : String(cleaned.prefix(120))
     }
-    private struct Cache: Codable { var version: Int; var updated: Date; var account: String; var games: [GOGOwnedGame] }
+    private struct Cache: Codable {
+        var version: Int; var updated: Date; var account: String; var games: [GOGOwnedGame]
+        /// `coverless`; nil when every lookup was answered.
+        var coverless: [String]?
+    }
     private static func accountKey(_ id: String) -> String {
         SHA256.hash(data: Data(id.utf8)).map { String(format: "%02x", $0) }.joined()
     }
@@ -173,13 +177,14 @@ struct GOGInstalledGame: Codable, Sendable {
         guard let data = try? Data(contentsOf: Self.cacheURL), data.count <= 32 << 20,
               let cache = try? JSONDecoder().decode(Cache.self, from: data), cache.version == 1,
               cache.account == Self.accountKey(account) else { return }
-        owned = cache.games; libraryUpdated = cache.updated
+        owned = cache.games; libraryUpdated = cache.updated; coverless = Set(cache.coverless ?? [])
     }
 
     private func writeCache(account: String) {
         guard let updated = libraryUpdated else { return }
         try? FileManager.default.createDirectory(at: Self.support, withIntermediateDirectories: true)
-        try? JSONEncoder().encode(Cache(version: 1, updated: updated, account: Self.accountKey(account), games: owned))
+        try? JSONEncoder().encode(Cache(version: 1, updated: updated, account: Self.accountKey(account), games: owned,
+                                       coverless: coverless.isEmpty ? nil : coverless.sorted()))
             .write(to: Self.cacheURL, options: .atomic)
     }
 
@@ -215,12 +220,18 @@ struct GOGInstalledGame: Codable, Sendable {
 
     // MARK: Account
 
+    /// Counts sign-ins and sign-outs. A library refresh that began before one is dropped, so
+    /// nothing of the old account is shown or saved, and the new account's can start at once.
+    private var accountTurn = 0
+    private func dropRefresh() { accountTurn += 1; refreshing = false }
+
     /// The code from GOG's login page (GOGSignInView).
     func signIn(code: String) async throws {
         let session = try await api.signIn(authorizationCode: code)
+        dropRefresh()
         signedIn = true
         accountName = session.userName.isEmpty ? nil : session.userName
-        owned = []; libraryUpdated = nil
+        owned = []; coverless = []; libraryUpdated = nil
         await refreshLibrary(interactive: true)
     }
 
@@ -230,11 +241,13 @@ struct GOGInstalledGame: Codable, Sendable {
         for id in Array(downloads.keys) { pause(id) }
         Task { await api.signOut() }
         try? FileManager.default.removeItem(at: Self.cacheURL)
-        signedIn = false; accountName = nil; owned = []; libraryUpdated = nil
+        dropRefresh()
+        signedIn = false; accountName = nil; owned = []; coverless = []; libraryUpdated = nil
     }
 
     private func handle(_ error: Error, context: String, report: Bool) {
         if case GOGAPIError.signedOut = error {
+            dropRefresh()
             signedIn = false; accountName = nil
         }
         var reason = (error as? GOGAPIError)?.reason ?? (error as? URLError).map { "url-\($0.code.rawValue)" } ?? String(describing: type(of: error))
@@ -245,39 +258,68 @@ struct GOGInstalledGame: Codable, Sendable {
 
     // MARK: Library
 
+    /// Games whose tall cover GOG has not answered for yet: the next refresh looks them up again.
+    private var coverless = Set<String>()
+
     func refreshLibrary(interactive: Bool = true) async {
         guard Self.enabled, signedIn, !refreshing else { return }
+        let turn = accountTurn
         refreshing = true
-        defer { refreshing = false }
+        defer { if turn == accountTurn { refreshing = false } }
         do {
             let products = try await api.products().filter(\.windows)
+            guard turn == accountTurn else { return }
             let known = Dictionary(owned.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-            // Tall covers for games not seen before; at most eight lookups at once.
-            let wanted = products.filter { known[$0.id] == nil }
-            var covers: [String: URL] = [:]
-            await withTaskGroup(of: (String, URL?).self) { group in
-                var next = 0
-                func add() {
-                    guard next < wanted.count else { return }
-                    let id = wanted[next].id; next += 1
-                    group.addTask { [api] in (id, await api.verticalCover(id)) }
-                }
-                for _ in 0..<8 { add() }
-                while let (id, cover) = await group.next() {
-                    if let cover { covers[id] = cover }
-                    add()
-                }
-            }
-            owned = products.map { product in
-                GOGOwnedGame(id: product.id, title: product.title, cover: covers[product.id] ?? known[product.id]?.cover ?? product.image,
-                             wide: product.image)
+            let games = products.map {
+                GOGOwnedGame(id: $0.id, title: $0.title, cover: known[$0.id]?.cover ?? $0.image, wide: $0.image)
             }.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+            owned = games
+            // Tall covers for games not seen before. The list is saved only once they are in, so a
+            // stop before that looks them up again. In a task of its own: showing the list can end
+            // the pull to refresh that runs this, which would cancel the lookups.
+            let wanted = products.map(\.id).filter { known[$0] == nil || coverless.contains($0) }
+            coverless = Set(wanted)
+            if !wanted.isEmpty { await Task { await loadCovers(wanted, into: games, turn: turn) }.value }
+            guard turn == accountTurn else { return }
             libraryUpdated = Date()
-            if let account = await api.account() { writeCache(account: account.id) }
-            GOGLog.event("[gog-library] owned games=\(owned.count)")
+            if let account = await api.account(), turn == accountTurn { writeCache(account: account.id) }
+            GOGLog.event("[gog-library] owned games=\(games.count)")
         } catch {
+            guard turn == accountTurn else { return }
             handle(error, context: "library", report: interactive)
         }
+    }
+
+    /// Fills in the tall covers of `ids`, at most eight lookups at once. The list is shown again
+    /// after 32 answers, 64, 128 and so on (at most 512 apart) and at the end, not once per cover.
+    private func loadCovers(_ ids: [String], into games: [GOGOwnedGame], turn: Int) async {
+        var covers: [String: URL] = [:]
+        func show() {
+            owned = games.map { game in
+                var game = game
+                if let cover = covers[game.id] { game.cover = cover }
+                return game
+            }
+        }
+        await withTaskGroup(of: (String, Result<URL?, Error>).self) { group in
+            var next = 0, answers = 0, showAt = 32
+            func add() {
+                guard next < ids.count else { return }
+                let id = ids[next]; next += 1
+                group.addTask { [api] in
+                    do { return (id, .success(try await api.verticalCover(id))) } catch { return (id, .failure(error)) }
+                }
+            }
+            for _ in 0..<8 { add() }
+            while let (id, answer) = await group.next() {
+                guard turn == accountTurn else { group.cancelAll(); return }
+                if case .success(let cover) = answer { covers[id] = cover; coverless.remove(id) }
+                answers += 1
+                if answers == showAt, answers < ids.count { show(); showAt += min(showAt, 512) }
+                add()
+            }
+        }
+        if turn == accountTurn { show() }
     }
 
     /// Reads a game's sizes from its newest build's details (the download sheet); once per app run.

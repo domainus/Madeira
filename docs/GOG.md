@@ -28,7 +28,9 @@ only. If the web view cannot finish a login, sign in in Safari and paste the
 final page's address.
 
 The library lists the account's games that work on Windows. Covers come from
-GOG's game database. GOG games are DRM-free: they play without a sign-in, and a
+GOG's game database: the list shows at once with GOG's wide pictures, the tall
+covers follow, and one GOG did not answer for is looked up again on the next
+refresh. GOG games are DRM-free: they play without a sign-in, and a
 sign-in is only needed to download and update.
 
 `env.MADEIRA_GOG = 0` hides everything GOG. Installed GOG games then stay in the
