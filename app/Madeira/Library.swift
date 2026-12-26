@@ -4014,7 +4014,7 @@ struct LibraryDetail: View {
     @ObservedObject private var model = LibraryModel.shared
     @State private var importCover = false
     @State private var openSteamGridDB = false
-    @State private var openGamePatch = false
+    @State private var pickedPatch: PickedPatchRequest?
     /// Bumped when ResolutionChoices.screen changes (a foldable folds), so the Resolution picker rebuilds.
     @State private var screenRevision = 0
     /// madeira-bcd: this game's own switches as the fork stores them (reloadBCD).
@@ -5654,8 +5654,8 @@ struct LibraryDetail: View {
             }
             .huntPadSheet()
         }
-        .sheet(isPresented: $openGamePatch) {
-            GamePatchSheet(entry: entry) { patchEntry in
+        .sheet(item: $pickedPatch) { request in
+            GamePatchSheet(entry: entry, initialFile: request.sourceURL) { patchEntry in
                 model.save(entry)
                 play(patchEntry)
                 closePage()
@@ -9410,7 +9410,7 @@ struct NewLookPadHints: View {
 extension LibraryDetail {
     /// B on the game page: back a page, else close it (not while one of its sheets is up).
     fileprivate func lookBack() {
-        guard !getHelp, !leaving, !findCover, !importCover, !openSteamGridDB, !openGamePatch, !remove, !confirmReset, !confirmResetQuick, !confirmSteamUninstall else { return }
+        guard !getHelp, !leaving, !findCover, !importCover, !openSteamGridDB, pickedPatch == nil, !remove, !confirmReset, !confirmResetQuick, !confirmSteamUninstall else { return }
         // B takes the top page off the tab's stack (this page, or one of its pages over it).
         savePage()
         stack.back()
@@ -9923,7 +9923,9 @@ extension LibraryDetail {
             }
         )
         IrohGameSyncSection(entry: entry)
-        GamePatchSection(entry: entry) { openGamePatch = true }
+        GamePatchSection(entry: entry) { url in
+            pickedPatch = PickedPatchRequest(sourceURL: url)
+        }
     }
 
     /// (stock-apple stage 2) The rating row: A or a tap opens "Why this rating" (Y does too, as before).

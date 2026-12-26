@@ -153,15 +153,24 @@ enum GamePatchCore {
         }
     }
 
-    /// Copies a source file to `destination`, using `NSFileCoordinator` so iCloud Drive
-    /// and Files-provider items are materialized before reading.
-    static func coordinatedCopy(from sourceURL: URL, to destination: URL) throws {
+    /// Places a source file at `destination`. Uses `moveItem` when `consumeSource` is true
+    /// (e.g. an app-owned `asCopy: true` inbox copy, which is near-instant on APFS even for
+    /// 400+ MB installers), falling back to an `NSFileCoordinator` copy otherwise.
+    static func placeFile(from sourceURL: URL, to destination: URL, consumeSource: Bool = false) throws {
+        let fm = FileManager.default
+        if consumeSource {
+            if fm.fileExists(atPath: destination.path) {
+                try fm.removeItem(at: destination)
+            }
+            if (try? fm.moveItem(at: sourceURL, to: destination)) != nil {
+                return
+            }
+        }
         var coordError: NSError?
         var copyError: Error?
         let coordinator = NSFileCoordinator(filePresenter: nil)
         coordinator.coordinate(readingItemAt: sourceURL, options: [], error: &coordError) { readableURL in
             do {
-                let fm = FileManager.default
                 if fm.fileExists(atPath: destination.path) {
                     try fm.removeItem(at: destination)
                 }
@@ -172,6 +181,9 @@ enum GamePatchCore {
         }
         if let copyError { throw copyError }
         if let coordError { throw coordError }
+        if consumeSource {
+            try? fm.removeItem(at: sourceURL)
+        }
     }
 
     /// Stages a standalone `.exe` or `.msi` patch file inside `drive_c/MadeiraPatches/<gameKey>/`.
@@ -179,7 +191,8 @@ enum GamePatchCore {
         from sourceURL: URL,
         gameKey: String,
         targetWindowsFolder: String,
-        driveC: URL
+        driveC: URL,
+        consumeSource: Bool = false
     ) throws -> StagedGamePatch {
         let ext = sourceURL.pathExtension.lowercased()
         guard ext == "exe" || ext == "msi" else {
@@ -198,7 +211,7 @@ enum GamePatchCore {
         let fileName = safeFileName(sourceURL.lastPathComponent)
         let stagedFile = stagingDir.appendingPathComponent(fileName)
         do {
-            try coordinatedCopy(from: sourceURL, to: stagedFile)
+            try placeFile(from: sourceURL, to: stagedFile, consumeSource: consumeSource)
         } catch {
             try? fm.removeItem(at: stagingDir)
             throw GamePatchError.copyFailed(error.localizedDescription)
@@ -235,6 +248,82 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
+/// Presents `UIDocumentPickerViewController(..., asCopy: true)` directly on the top
+/// view controller (matching `ModFilePicker` in `ModsView.swift`). Using `asCopy: true`
+/// lets iOS copy `.exe`/`.msi`/`.zip`/`.7z` files from Downloads / iCloud Drive into the
+/// app's inbox without requiring open-in-place support, and waiting until the picker is
+/// dismissed avoids SwiftUI sheet presentation races on iOS.
+@MainActor final class PatchFilePicker: NSObject, UIDocumentPickerDelegate {
+    private static var current: PatchFilePicker?
+    private var picker: UIDocumentPickerViewController?
+    private var onDone: ((URL?) -> Void)?
+    private var answered = false
+
+    static var allowedContentTypes: [UTType] {
+        var types: [UTType] = [.data, .exe, .zip, .archive]
+        if let msi = UTType(filenameExtension: "msi") { types.append(msi) }
+        if let sevenZip = UTType(filenameExtension: "7z") { types.append(sevenZip) }
+        return types
+    }
+
+    static func show(done: @escaping (URL?) -> Void) {
+        if let open = current, open.answered || open.picker?.presentingViewController != nil { return }
+        guard var top = UIApplication.shared.connectedScenes
+            .compactMap({ $0 as? UIWindowScene })
+            .flatMap(\.windows)
+            .first(where: { $0.isKeyWindow })?.rootViewController else {
+            done(nil)
+            return
+        }
+        while let next = top.presentedViewController, !next.isBeingDismissed { top = next }
+
+        let helper = PatchFilePicker()
+        let controller = UIDocumentPickerViewController(forOpeningContentTypes: allowedContentTypes, asCopy: true)
+        controller.allowsMultipleSelection = false
+        controller.delegate = helper
+        helper.picker = controller
+        helper.onDone = done
+        current = helper
+        LogStore.shared.log("[game-patch] file picker opened (asCopy=true)")
+        top.present(controller, animated: true)
+    }
+
+    nonisolated func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        let picked = urls.first
+        Task { @MainActor in self.finish(picked) }
+    }
+
+    nonisolated func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+        Task { @MainActor in self.finish(nil) }
+    }
+
+    private func finish(_ url: URL?) {
+        guard !answered else { return }
+        answered = true
+        let done = onDone
+        onDone = nil
+        LogStore.shared.log("[game-patch] file picker returned \(url == nil ? "cancelled" : "file")")
+        Task { @MainActor in
+            for _ in 0..<40 where picker?.presentingViewController != nil {
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+            if let picker, picker.presentingViewController != nil {
+                await withCheckedContinuation { cont in
+                    picker.dismiss(animated: true) { cont.resume() }
+                }
+            }
+            picker = nil
+            if Self.current === self { Self.current = nil }
+            done?(url)
+        }
+    }
+}
+
+struct PickedPatchRequest: Identifiable, Equatable {
+    let id = UUID()
+    let sourceURL: URL
+}
+
 /// Tracks ephemeral patch-installer sessions so they run in the game's prefix without
 /// being saved to `madeira-library.json`, and cleans up staged files on exit.
 @MainActor enum GamePatchRunner {
@@ -250,7 +339,8 @@ import UniformTypeIdentifiers
         entryID: UUID,
         relativePath: String,
         isSteamApp: Bool,
-        drive: URL
+        drive: URL,
+        consumeSource: Bool = true
     ) throws -> StagedGamePatch {
         let access = pickedURL.startAccessingSecurityScopedResource()
         defer { if access { pickedURL.stopAccessingSecurityScopedResource() } }
@@ -274,7 +364,7 @@ import UniformTypeIdentifiers
 
             let tempArchive = stagingDir.appendingPathComponent(GamePatchCore.safeFileName(pickedURL.lastPathComponent))
             do {
-                try GamePatchCore.coordinatedCopy(from: pickedURL, to: tempArchive)
+                try GamePatchCore.placeFile(from: pickedURL, to: tempArchive, consumeSource: consumeSource)
             } catch {
                 try? fm.removeItem(at: stagingDir)
                 throw GamePatchError.copyFailed(error.localizedDescription)
@@ -323,7 +413,8 @@ import UniformTypeIdentifiers
             from: pickedURL,
             gameKey: key,
             targetWindowsFolder: targetWin,
-            driveC: drive
+            driveC: drive,
+            consumeSource: consumeSource
         )
     }
 
@@ -338,7 +429,8 @@ import UniformTypeIdentifiers
                 entryID: entryID,
                 relativePath: relPath,
                 isSteamApp: isSteam,
-                drive: drive
+                drive: drive,
+                consumeSource: true
             )
         }.value
     }
@@ -393,21 +485,27 @@ import UniformTypeIdentifiers
     }
 }
 
-/// Game details section: opens the dedicated patch runner sheet to pick and run
-/// a Windows patch installer (.exe / .msi / .zip) in the game's Wine prefix.
+/// Game details section: launches the direct UIKit `asCopy` Files picker and forwards
+/// the chosen installer URL to `LibraryDetail` to open `GamePatchSheet`.
 struct GamePatchSection: View {
     let entry: LibraryEntry
-    let openPatch: () -> Void
+    let onPickFile: (URL) -> Void
 
     var body: some View {
         if entry.desktop != true {
             Section {
                 Button {
-                    openPatch()
+                    PatchFilePicker.show { url in
+                        if let url { onPickFile(url) }
+                    }
                 } label: {
                     Label("Run patch installer (.exe)", systemImage: "wrench.and.screwdriver")
                 }
-                .padRow("game-patch-run") { openPatch() }
+                .padRow("game-patch-run") {
+                    PatchFilePicker.show { url in
+                        if let url { onPickFile(url) }
+                    }
+                }
             } header: {
                 Text("Game patches")
             } footer: {
@@ -417,20 +515,19 @@ struct GamePatchSection: View {
     }
 }
 
-/// Dedicated sheet presented from `LibraryDetail` so `.fileImporter` never conflicts
-/// with ancestor file importers or collides with sheet presentation transitions.
+/// Sheet presented from `LibraryDetail` after `PatchFilePicker` finishes dismissing.
 struct GamePatchSheet: View {
     let entry: LibraryEntry
+    let initialFile: URL
     let onRun: (LibraryEntry) -> Void
 
     @Environment(\.dismiss) private var dismiss
-    @State private var picking = false
-    @State private var preparing = false
+    @State private var preparing = true
     @State private var staged: StagedGamePatch?
     @State private var arguments = ""
     @State private var error: String?
     @State private var copied = false
-    @State private var didAutoPick = false
+    @State private var didStartInitial = false
     @State private var didLaunch = false
 
     private var targetWindowsFolder: String {
@@ -459,8 +556,9 @@ struct GamePatchSheet: View {
                         LabeledContent("File", value: staged.displayName)
                         LabeledContent("Type", value: staged.kind.displayName)
                         Button {
-                            error = nil
-                            picking = true
+                            PatchFilePicker.show { url in
+                                if let url { stagePickedFile(url) }
+                            }
                         } label: {
                             Label("Choose a different file", systemImage: "folder")
                         }
@@ -499,15 +597,14 @@ struct GamePatchSheet: View {
                 } else {
                     Section {
                         Button {
-                            error = nil
-                            picking = true
+                            PatchFilePicker.show { url in
+                                if let url { stagePickedFile(url) }
+                            }
                         } label: {
                             Label("Choose patch file (.exe, .msi, .zip)", systemImage: "doc.badge.plus")
                                 .frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.borderedProminent)
-                    } footer: {
-                        Text("Pick a Windows patch installer (.exe, .msi, .zip, or .7z) from Files. Madeira stages it inside drive_c and launches it in this game's Wine prefix without changing the game's Play target.")
                     }
 
                     targetFolderSection
@@ -531,20 +628,10 @@ struct GamePatchSheet: View {
                     }
                 }
             }
-            .fileImporter(
-                isPresented: $picking,
-                allowedContentTypes: [.item]
-            ) { result in
-                handlePicked(result)
-            }
             .task {
-                guard !didAutoPick, staged == nil, !preparing else { return }
-                didAutoPick = true
-                // Wait for the sheet presentation animation to settle before opening Files.
-                try? await Task.sleep(nanoseconds: 250_000_000)
-                if staged == nil, !preparing, !didLaunch {
-                    picking = true
-                }
+                guard !didStartInitial else { return }
+                didStartInitial = true
+                stagePickedFile(initialFile)
             }
             .onDisappear {
                 if !didLaunch {
@@ -585,17 +672,7 @@ struct GamePatchSheet: View {
         }
     }
 
-    private func handlePicked(_ result: Result<URL, Error>) {
-        let url: URL
-        do {
-            url = try result.get()
-        } catch {
-            if (error as NSError).code != NSUserCancelledError {
-                self.error = error.localizedDescription
-            }
-            return
-        }
-
+    private func stagePickedFile(_ url: URL) {
         cleanupAbandonedStaging()
         error = nil
         preparing = true

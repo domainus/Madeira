@@ -33,12 +33,12 @@ content = (APP / 'ContentView.swift').read_text()
 
 require('SPDX-License-Identifier: GPL-3.0-or-later' in src, 'GamePatchRunner.swift: licence header')
 require('GamePatchRunner.swift in Sources' in pbx, 'GamePatchRunner.swift: in Xcode project sources')
-require('GamePatchSection(entry: entry)' in library and 'GamePatchSheet(entry: entry)' in library, 'Game details wires GamePatchSection and GamePatchSheet')
+require('GamePatchSection(entry: entry)' in library and 'GamePatchSheet(entry: entry, initialFile:' in library, 'Game details wires GamePatchSection and GamePatchSheet')
 require('GamePatchRunner.sessionFinished(entryID:' in library, 'Session finish cleans up staged patch files')
 require('GamePatchRunner.isPatchEntry(entry)' in content, 'ContentView recognizes ephemeral patch sessions')
 require('library.begin(entry, remember: !isPatch)' in content, 'Patch sessions do not add bogus library entries')
 require('kagura' not in src.lower() and '18+' not in src, 'GamePatchRunner description stays generic without publisher or age-rating mentions')
-require('allowedContentTypes: [.item]' in src and 'NSFileCoordinator' in src, 'GamePatchSheet accepts .item and uses NSFileCoordinator for Files/iCloud items')
+require('UIDocumentPickerViewController(forOpeningContentTypes: allowedContentTypes, asCopy: true)' in src and 'NSFileCoordinator' in src, 'PatchFilePicker uses direct UIKit UIDocumentPickerViewController(asCopy: true)')
 
 # Extract the Foundation-only core before `#if canImport(SwiftUI)`
 core_src = src.split('#if canImport(SwiftUI)')[0]
