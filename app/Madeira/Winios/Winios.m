@@ -1086,6 +1086,17 @@ static CGRect g_fit_view_pt;     /* where it is shown, compositor-view points */
 static void winios_place_metal_layer(NSNumber *key);
 static void winios_metal_hud_pick(void);   /* MADEIRA_METAL_HUD_MAIN, below */
 
+/* A plain CALayer animates every property change for 0.25 s by default: a new
+ * window picture cross-faded over the old one, a moved window slid. These
+ * layers show what Wine drew, so no change on them is ever animated. On the
+ * layer rather than in a transaction per update: a transaction commits on its
+ * own, and a burst of updates would upload every picture, not the last. */
+@interface MadeiraWindowLayer : CALayer
+@end
+@implementation MadeiraWindowLayer
++ (id<CAAction>)defaultActionForKey:(NSString *)event { return (id<CAAction>)NSNull.null; }
+@end
+
 /* Surfaces are 128px-aligned (win32u), usually LARGER than the window.
  * Crop the layer contents to the window's actual size or everything
  * stretches/squashes. Main thread only. */
@@ -1438,7 +1449,7 @@ static void winios_ensure_compositor(void) {
      * showed as grey bands around a fitted desktop. desktop area: classic
      * teal (until explorer's own background paint works) */
     g_compositor_view.backgroundColor = UIColor.blackColor;
-    g_desk_bg = [CALayer layer];
+    g_desk_bg = [MadeiraWindowLayer layer];
     g_desk_bg.backgroundColor = [UIColor colorWithRed:0.0 green:0.502 blue:0.502 alpha:1.0].CGColor;
     [g_compositor_view.layer addSublayer:g_desk_bg];
     [win addSubview:g_compositor_view];
@@ -1475,7 +1486,7 @@ static CALayer *winios_layer_for(HWND hwnd, bool create) {
     NSNumber *key = @((uintptr_t)hwnd);
     CALayer *l = g_layers[key];
     if (!l && create) {
-        l = [CALayer layer];
+        l = [MadeiraWindowLayer layer];
         l.anchorPoint = CGPointMake(0, 0);
         l.magnificationFilter = kCAFilterNearest;
         l.opaque = YES;
@@ -1650,6 +1661,7 @@ uint64_t madeira_shown_frame_count(void) {
     unsigned long long _lastDrawableNs;
     int _firstDrawableSaid;           /* __atomic: the [metal-hud] line below was written */
 }
++ (id<CAAction>)defaultActionForKey:(NSString *)event { return (id<CAAction>)NSNull.null; }   /* as MadeiraWindowLayer */
 - (void)madeiraSetWindowHidden:(BOOL)hidden {
     __atomic_store_n(&_windowHidden, hidden ? 1 : 0, __ATOMIC_RELAXED);
 }
@@ -2547,7 +2559,7 @@ static void winios_forget_cursor_layer(void) {
 static void winios_ensure_cursor_layer(void) {
     if (g_cursor_layer || !g_compositor_view || (g_comp_game && !winios_game_cursor_enabled())) return;
     UIImage *img = winios_cursor_image();
-    g_cursor_layer = [CALayer layer];
+    g_cursor_layer = [MadeiraWindowLayer layer];
     g_cursor_layer.zPosition = 10000;   /* above every window layer */
     g_cursor_layer.anchorPoint = CGPointMake(0, 0);
     g_cursor_layer.contents = (id)img.CGImage;
