@@ -666,6 +666,7 @@ private final class IrohNativeClient: @unchecked Sendable {
             xboxProductID: entry.xboxProductID,
             dlsiteWorkID: entry.dlsiteWorkID,
             jastGameID: entry.jastGameID,
+            dmmProductID: entry.dmmProductID,
             title: entry.title
         )
     }

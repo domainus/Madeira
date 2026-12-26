@@ -136,6 +136,7 @@ struct FluxStoresRoot<Classic: View>: View {
     @ObservedObject private var xbox = XboxLibrary.shared
     @ObservedObject private var dlsite = DLsiteLibrary.shared
     @ObservedObject private var jast = JASTLibrary.shared
+    @ObservedObject private var dmm = DMMLibrary.shared
     @ObservedObject private var readyGames = NewLookGames.shared
     @Environment(\.dynamicTypeSize) private var typeSize
 

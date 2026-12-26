@@ -621,6 +621,10 @@ struct SteamGamesSection: View {
         if JASTLibrary.enabled && JASTLibrary.shared.signedIn {
             await JASTLibrary.shared.refreshLibrary(interactive: true)
         }
+        // The FANZA / DMM section refreshes with the same pull (DMMGames.swift).
+        if DMMLibrary.enabled && DMMLibrary.shared.signedIn {
+            await DMMLibrary.shared.refreshLibrary(interactive: true)
+        }
     }
 
     /// Sort by data from the Steam games' library entries.

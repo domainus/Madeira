@@ -2752,6 +2752,7 @@ struct ContentView: View {
             case .xboxSignIn: XboxSignInView()
             case .dlsiteSignIn: DLsiteSignInView()
             case .jastSignIn: JASTSignInView()
+            case .dmmSignIn: DMMSignInView()
             case .dock: MadeiraDockView { startDock($0, compactPool: $1) }
             case .allSettings: AllSettingsView()
             case .storageDelete: EmptyView()
@@ -3175,7 +3176,8 @@ struct ContentView: View {
                 || entry.amazonProductID.map({ AmazonLibrary.shared.downloads[$0] != nil }) == true
                 || entry.itchGameID.map({ ItchLibrary.shared.downloads[$0] != nil }) == true
                 || entry.dlsiteWorkID.map({ DLsiteLibrary.shared.downloads[$0] != nil }) == true
-                || entry.jastGameID.map({ JASTLibrary.shared.downloads[$0] != nil }) == true {
+                || entry.jastGameID.map({ JASTLibrary.shared.downloads[$0] != nil }) == true
+                || entry.dmmProductID.map({ DMMLibrary.shared.downloads[$0] != nil }) == true {
                 LogStore.shared.log("[shortcut] \(exe) has an unfinished download: not started", level: .error)
                 library.error = L("This game's download has not finished. Resume it and wait for it to complete before playing.")
                 return
@@ -3444,7 +3446,7 @@ struct ContentView: View {
     /// (LibraryEntry.wineLinuxEpicProgram). Only Epic games for now.
     private func startWineLinuxEntry(_ entry: LibraryEntry) {
         // (engine-choice) GOG, itch.io and Amazon games start like a game added by hand: no store sign-in is needed.
-        if entry.isAddedByHand || entry.gogProductID != nil || entry.itchGameID != nil || entry.amazonProductID != nil || entry.dlsiteWorkID != nil || entry.jastGameID != nil { startWineLinuxCustomEntry(entry); return }
+        if entry.isAddedByHand || entry.gogProductID != nil || entry.itchGameID != nil || entry.amazonProductID != nil || entry.dlsiteWorkID != nil || entry.jastGameID != nil || entry.dmmProductID != nil { startWineLinuxCustomEntry(entry); return }
         if entry.eaOfferID != nil { startWineLinuxEAEntry(entry); return }
         if ObeliskLinuxSteam.handles(entry.steamAppID) { startWineLinuxSteamEntry(entry); return }   // (linux-steam-start)
         guard let app = entry.epicAppName, let record = EpicLibrary.shared.installed[app] else {
@@ -3779,6 +3781,7 @@ struct ContentView: View {
         AmazonLibrary.shared.sessionChanged(active: true)
         DLsiteLibrary.shared.sessionChanged(active: true)
         JASTLibrary.shared.sessionChanged(active: true)
+        DMMLibrary.shared.sessionChanged(active: true)
         /* ml1095: one config file. Written once from any legacy madeira-*.txt. */
         MadeiraConfig.migrateLegacy { self.logStore.log($0) }
         MadeiraConfig.deleteLegacyFiles { self.logStore.log($0) }   /* ml1096: the old files go once the cfg exists */

@@ -63,6 +63,7 @@ struct StorageRow: Identifiable, Equatable, Sendable {
         case gameJolt(Int)
         case dlsite(String)
         case jast(Int)
+        case dmm(String)
         case program(UUID)
         /// Empty these folders (their files go; folders inside are emptied and stay).
         case clear([URL])
@@ -84,7 +85,7 @@ struct StorageRow: Identifiable, Equatable, Sendable {
 
     var deletable: Bool { if case .info = kind { return false }; return true }
     var isGame: Bool {
-        switch kind { case .steam, .epic, .gog, .ea, .amazon, .itch, .xbox, .gameJolt, .dlsite, .jast, .program: return true; default: return false }
+        switch kind { case .steam, .epic, .gog, .ea, .amazon, .itch, .xbox, .gameJolt, .dlsite, .jast, .dmm, .program: return true; default: return false }
     }
     var isProgram: Bool { if case .program = kind { return true }; return false }
 }
@@ -425,9 +426,13 @@ enum ProgramFolder {
             games.append(StorageRow(id: "jast-\(key)", title: g.title, detail: "JAST USA", bytes: g.installBytes > 0 ? g.installBytes : nil,
                                     kind: .jast(key), names: [g.title, Self.last(g.folder)], filesPath: Self.driveFiles(g.folder)))
         }
+        for (key, g) in DMMLibrary.shared.installed {
+            games.append(StorageRow(id: "dmm-\(key)", title: g.title, detail: "FANZA / DMM", bytes: g.installBytes > 0 ? g.installBytes : nil,
+                                    kind: .dmm(key), names: [g.title, Self.last(g.folder)], filesPath: Self.driveFiles(g.folder)))
+        }
         var programs: [StorageRow] = []
         for e in entries where e.desktop != true && e.steamAppID == nil && e.gogProductID == nil && e.itchGameID == nil
-            && e.epicAppName == nil && e.eaOfferID == nil && e.amazonProductID == nil && e.dlsiteWorkID == nil && e.jastGameID == nil && Self.xboxKey(e) == nil && Self.gameJoltKey(e) == nil {
+            && e.epicAppName == nil && e.eaOfferID == nil && e.amazonProductID == nil && e.dlsiteWorkID == nil && e.jastGameID == nil && e.dmmProductID == nil && Self.xboxKey(e) == nil && Self.gameJoltKey(e) == nil {
             let exe = ((e.relativePath as NSString).lastPathComponent as NSString).deletingPathExtension
             let folder = (e.relativePath as NSString).deletingLastPathComponent
             programs.append(StorageRow(id: "program-\(e.id.uuidString)", title: e.title,
@@ -451,6 +456,7 @@ enum ProgramFolder {
         for g in ItchLibrary.shared.installed.values { out.append(.init(owner: "store", path: g.folder.lowercased())) }
         for g in DLsiteLibrary.shared.installed.values { out.append(.init(owner: "store", path: g.folder.lowercased())) }
         for g in JASTLibrary.shared.installed.values { out.append(.init(owner: "store", path: g.folder.lowercased())) }
+        for g in DMMLibrary.shared.installed.values { out.append(.init(owner: "store", path: g.folder.lowercased())) }
         if StorageUsage.allStores {
             for g in XboxLibrary.shared.installed.values { out.append(.init(owner: "store", path: g.folder.lowercased())) }
             for g in GameJoltLibrary.shared.installed.values { out.append(.init(owner: "store", path: g.folder.lowercased())) }
@@ -496,7 +502,7 @@ enum ProgramFolder {
                          orphanRoots: [(L("Epic Games"), EpicLibrary.installRoot), ("GOG", GOGLibrary.installRoot),
                                        (L("EA app"), EALibrary.installRoot), ("Amazon Games", AmazonLibrary.installRoot),
                                        ("itch.io", ItchLibrary.installRoot), ("DLsite", DLsiteLibrary.installRoot),
-                                       ("JAST USA", JASTLibrary.installRoot)])
+                                       ("JAST USA", JASTLibrary.installRoot), ("FANZA / DMM", DMMLibrary.installRoot)])
     }
 
     private nonisolated static func scan(_ input: ScanInput) -> ScanOutput {
@@ -737,7 +743,7 @@ enum ProgramFolder {
     private var anyDownload: Bool {
         !SteamOwnedLibrary.shared.downloads.isEmpty || !EpicLibrary.shared.downloads.isEmpty || !GOGLibrary.shared.downloads.isEmpty
             || !EALibrary.shared.downloads.isEmpty || !AmazonLibrary.shared.downloads.isEmpty || !ItchLibrary.shared.downloads.isEmpty
-            || !DLsiteLibrary.shared.downloads.isEmpty || !JASTLibrary.shared.downloads.isEmpty
+            || !DLsiteLibrary.shared.downloads.isEmpty || !JASTLibrary.shared.downloads.isEmpty || !DMMLibrary.shared.downloads.isEmpty
             || StorageUsage.allStores && (!XboxLibrary.shared.downloads.isEmpty || GameJoltLibrary.shared.busy)
     }
 
@@ -806,6 +812,10 @@ enum ProgramFolder {
             if JASTLibrary.shared.downloads[key] != nil { return .skipped(L("Still downloading. Try again when it finishes.")) }
             JASTLibrary.shared.uninstall(key)
             result = JASTLibrary.shared.installed[key] == nil ? .removed : .skipped(L("the store is busy"))
+        case .dmm(let key):
+            if DMMLibrary.shared.downloads[key] != nil { return .skipped(L("Still downloading. Try again when it finishes.")) }
+            DMMLibrary.shared.uninstall(key)
+            result = DMMLibrary.shared.installed[key] == nil ? .removed : .skipped(L("the store is busy"))
         case .program(let id):
             guard let entry = LibraryModel.shared.entries.first(where: { $0.id == id }) else { return .skipped(L("it is no longer in the library")) }
             if let why = await removeProgramFiles(entry, files: files, saves: false) { return .skipped(why) }

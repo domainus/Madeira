@@ -170,7 +170,7 @@ enum ItchSetup {
     static func installedElsewhere(drive: URL, title: String, since: Date) -> String? {
         let fm = FileManager.default
         func key(_ s: String) -> String { s.lowercased().filter { $0.isLetter || $0.isNumber } }
-        let skip: Set<String> = ["windows", "users", "programdata", "program files", "program files (x86)", "itch", "dlsite", "jast", "madeira downloads",
+        let skip: Set<String> = ["windows", "users", "programdata", "program files", "program files (x86)", "itch", "dlsite", "jast", "dmm", "madeira downloads",
                                  "madeira-games", "common files", "windows nt", "internet explorer", "windows media player",
                                  "windowspowershell", "microsoft", "steam", "gog games", "epic games", "ea games", "xboxgames", "gamejolt"]
         var roots = ["Program Files", "Program Files (x86)", ""]

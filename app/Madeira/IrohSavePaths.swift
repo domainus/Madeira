@@ -26,6 +26,7 @@ struct IrohGameKey: Codable, Hashable, Sendable {
         xboxProductID: String? = nil,
         dlsiteWorkID: String? = nil,
         jastGameID: Int? = nil,
+        dmmProductID: String? = nil,
         title: String
     ) -> IrohGameKey {
         if let id = steamAppID, id > 0 { return IrohGameKey(store: "steam", gameID: String(id)) }
@@ -37,6 +38,7 @@ struct IrohGameKey: Codable, Hashable, Sendable {
         if let id = xboxProductID, !id.isEmpty { return IrohGameKey(store: "xbox", gameID: id) }
         if let id = dlsiteWorkID, !id.isEmpty { return IrohGameKey(store: "dlsite", gameID: id.uppercased()) }
         if let id = jastGameID, id > 0 { return IrohGameKey(store: "jastusa", gameID: String(id)) }
+        if let id = dmmProductID, !id.isEmpty { return IrohGameKey(store: "dmm", gameID: id.lowercased()) }
         return IrohGameKey(store: "local", gameID: slug(title))
     }
 

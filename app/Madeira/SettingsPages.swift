@@ -9,7 +9,7 @@ import SwiftUI
 
 enum SettingsPages {
     enum Page: Hashable, CaseIterable {
-        case steam, gog, itch, gamejolt, epic, ea, amazon, xbox, dlsite, jast, runtimes, displayGraphics, memory, pointer, controllers, jit, signing, storage, saves, drives,
+        case steam, gog, itch, gamejolt, epic, ea, amazon, xbox, dlsite, jast, dmm, runtimes, displayGraphics, memory, pointer, controllers, jit, signing, storage, saves, drives,
              appearance, advanced, logs, credits, compatibility
 
         var title: String {
@@ -24,6 +24,7 @@ enum SettingsPages {
             case .xbox: return "Xbox"
             case .dlsite: return "DLsite"
             case .jast: return "JAST USA"
+            case .dmm: return "FANZA / DMM"
             case .runtimes: return "Runtimes"
             case .displayGraphics: return "Display and Graphics"
             case .memory: return "Memory and sync"
@@ -54,6 +55,7 @@ enum SettingsPages {
             case .xbox: return "xbox.logo"
             case .dlsite: return "bag.fill"
             case .jast: return "book.closed"
+            case .dmm: return "play.square.stack.fill"
             case .runtimes: return "puzzlepiece.extension"
             case .displayGraphics: return "display"
             case .memory: return "memorychip"
@@ -89,6 +91,7 @@ enum SettingsPages {
             case .xbox: return rgb(0x107c10)
             case .dlsite: return rgb(0x1e4fa0)
             case .jast: return rgb(0xb92d5d)
+            case .dmm: return rgb(0xc72440)
             case .runtimes: return rgb(0x6a5acd)
             case .displayGraphics: return rgb(0x2e8b57)
             case .memory: return rgb(0xc0574a)
@@ -117,6 +120,7 @@ enum SettingsPages {
             case .xbox: return L("Sign in to Xbox to install your Xbox & Game Pass PC games.")
             case .dlsite: return L("Sign in to DLsite to install your DLsite PC games.")
             case .jast: return L("Sign in to JAST USA to install your JAST USA games.")
+            case .dmm: return L("Sign in to FANZA / DMM to install your PC games.")
             case .runtimes: return L("The extra Windows parts some games need to start.")
             case .displayGraphics: return L("How games are drawn, and their frame rate on this screen.")
             case .memory: return L("How games use this device's memory.")
@@ -148,6 +152,7 @@ enum SettingsPages {
             case .xbox: return XboxLibrary.enabled
             case .dlsite: return DLsiteLibrary.enabled
             case .jast: return JASTLibrary.enabled
+            case .dmm: return DMMLibrary.enabled
             case .controllers: return ControllersTab.enabled   // controllers-tab, env.MADEIRA_CONTROLLERS_TAB = 1
             case .signing: return SigningRefresh.enabled
             case .storage: return StorageUsage.enabled
@@ -166,7 +171,7 @@ enum SettingsPages {
         ("Games", [.compatibility, .displayGraphics, .memory, .pointer, .controllers, .runtimes]),
         ("Storage", [.storage, .saves, .drives]),
         ("This device", [.jit, .signing]),
-        ("Stores", [.steam, .gog, .itch, .gamejolt, .epic, .ea, .amazon, .xbox, .dlsite, .jast]),
+        ("Stores", [.steam, .gog, .itch, .gamejolt, .epic, .ea, .amazon, .xbox, .dlsite, .jast, .dmm]),
         ("Look", [.appearance]),
         ("Help", [.logs, .advanced]),
         ("About", [.credits]),
@@ -226,6 +231,7 @@ struct SettingsPageView: View {
                     case .xboxSignIn: XboxSignInView()
                     case .dlsiteSignIn: DLsiteSignInView()
                     case .jastSignIn: JASTSignInView()
+                    case .dmmSignIn: DMMSignInView()
                     case .dock: MadeiraDockView(start: startDock)
                     case .storageDelete: StorageConfirmSheet()
                     }
@@ -248,6 +254,7 @@ struct SettingsPageView: View {
         case .xbox: XboxSettingsSection(open: { sheet = $0 })
         case .dlsite: DLsiteSettingsSection(open: { sheet = $0 })
         case .jast: JASTSettingsSection(open: { sheet = $0 })
+        case .dmm: DMMSettingsPage(open: { sheet = $0 })
         case .runtimes:
             if ObeliskLinuxSession.bundled { ObeliskLinuxSettingsSection() }
             WineMonoSettingsSection()

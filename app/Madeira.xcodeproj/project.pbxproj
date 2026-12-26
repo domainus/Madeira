@@ -37,6 +37,9 @@
 		A100D104 /* SwiftJAST/JASTAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = A200D104 /* JASTAPI.swift */; };
 		A100D105 /* JASTLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = A200D105 /* JASTLibrary.swift */; };
 		A100D106 /* JASTGames.swift in Sources */ = {isa = PBXBuildFile; fileRef = A200D106 /* JASTGames.swift */; };
+		A100D001 /* SwiftDMM/DMMAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = A200D001 /* DMMAPI.swift */; };
+		A100D002 /* DMMLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = A200D002 /* DMMLibrary.swift */; };
+		A100D003 /* DMMGames.swift in Sources */ = {isa = PBXBuildFile; fileRef = A200D003 /* DMMGames.swift */; };
 		A100D201 /* GamePatchRunner.swift in Sources */ = {isa = PBXBuildFile; fileRef = A200D201 /* GamePatchRunner.swift */; };
 		A1BA7701 /* BattleNet.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2BA7701 /* BattleNet.swift */; };
 		A1006A01 /* GOGLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2006A01 /* GOGLibrary.swift */; };
@@ -420,6 +423,9 @@
 		A200D104 /* JASTAPI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SwiftJAST/JASTAPI.swift"; sourceTree = "<group>"; };
 		A200D105 /* JASTLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "JASTLibrary.swift"; sourceTree = "<group>"; };
 		A200D106 /* JASTGames.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "JASTGames.swift"; sourceTree = "<group>"; };
+		A200D001 /* DMMAPI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SwiftDMM/DMMAPI.swift"; sourceTree = "<group>"; };
+		A200D002 /* DMMLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "DMMLibrary.swift"; sourceTree = "<group>"; };
+		A200D003 /* DMMGames.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "DMMGames.swift"; sourceTree = "<group>"; };
 		A200D201 /* GamePatchRunner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "GamePatchRunner.swift"; sourceTree = "<group>"; };
 		A2BA7701 /* BattleNet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "BattleNet.swift"; sourceTree = "<group>"; };
 		A2006A01 /* GOGLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "GOGLibrary.swift"; sourceTree = "<group>"; };
@@ -849,6 +855,9 @@
 				A200D104 /* JASTAPI.swift */,
 				A200D105 /* JASTLibrary.swift */,
 				A200D106 /* JASTGames.swift */,
+				A200D001 /* DMMAPI.swift */,
+				A200D002 /* DMMLibrary.swift */,
+				A200D003 /* DMMGames.swift */,
 				A200D201 /* GamePatchRunner.swift */,
 				B200D101 /* IrohSavePaths.swift */,
 				B200D102 /* IrohSync.swift */,
@@ -1454,6 +1463,9 @@
 				A100D104 /* SwiftJAST/JASTAPI.swift in Sources */,
 				A100D105 /* JASTLibrary.swift in Sources */,
 				A100D106 /* JASTGames.swift in Sources */,
+				A100D001 /* SwiftDMM/DMMAPI.swift in Sources */,
+				A100D002 /* DMMLibrary.swift in Sources */,
+				A100D003 /* DMMGames.swift in Sources */,
 				A100D201 /* GamePatchRunner.swift in Sources */,
 				B100D101 /* IrohSavePaths.swift in Sources */,
 				B100D102 /* IrohSync.swift in Sources */,

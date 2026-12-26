@@ -258,6 +258,9 @@ OVERLAY = {
     # (jast-store) app/Madeira/JASTLibrary.swift.
     "env.MADEIRA_JAST": {"category": "App & front end", "title": "JAST USA: sign-in, library and downloads", "kind": "bool", "default": "1",
                 "note": "Default on. JAST USA in Stores and Settings: sign in with your JAST USA account, browse purchased Windows games, and install them into C:\\JAST. Installed games start without a sign-in. 0: hides JAST USA; installed files stay."},
+    # (dmm-store) app/Madeira/DMMLibrary.swift.
+    "env.MADEIRA_DMM": {"category": "App & front end", "title": "FANZA / DMM: sign-in, library and downloads", "kind": "bool", "default": "1",
+                "note": "Default on. FANZA / DMM in Stores and Settings: sign in on FANZA or DMM's own login page, browse purchased Windows PC games, and install them into C:\\DMM. Installed games start without a sign-in. 0: hides FANZA / DMM; installed files stay."},
     # (iroh-sync) app/Madeira/IrohSync.swift.
     "env.MADEIRA_IROH_SYNC": {"category": "App & front end", "title": "Peer-to-peer save sync (iroh / Unifideck)", "kind": "bool", "default": "0",
                 "note": "Unifideck-compatible iroh P2P save sync (Settings › Saves and backups)."},
