@@ -10,7 +10,7 @@ import SwiftUI
 enum SettingsPages {
     enum Page: Hashable, CaseIterable {
         case steam, gog, itch, gamejolt, epic, ea, amazon, xbox, dlsite, jast, dmm, runtimes, displayGraphics, memory, pointer, controllers, jit, signing, storage, saves, drives,
-             appearance, advanced, logs, credits, compatibility
+             appearance, steamGridDB, advanced, logs, credits, compatibility
 
         var title: String {
             switch self {
@@ -36,6 +36,7 @@ enum SettingsPages {
             case .saves: return "Saves and backups"
             case .drives: return "External drives"
             case .appearance: return "Appearance"
+            case .steamGridDB: return "SteamGridDB Artwork"
             case .advanced: return "Advanced"
             case .logs: return "Logs"
             case .credits: return "Credits"
@@ -67,6 +68,7 @@ enum SettingsPages {
             case .saves: return "externaldrive.badge.timemachine"
             case .drives: return "externaldrive"
             case .appearance: return "paintpalette"
+            case .steamGridDB: return "photo.on.rectangle.angled"
             case .advanced: return "wrench.and.screwdriver"
             case .logs: return "doc.text.magnifyingglass"
             case .credits: return "heart"
@@ -102,6 +104,7 @@ enum SettingsPages {
             case .saves: return rgb(0x4b8f5a)
             case .storage, .drives, .advanced, .logs: return rgb(0x6b6f78)
             case .appearance: return rgb(0x4a8cff)
+            case .steamGridDB: return rgb(0x2b7cb3)
             case .credits: return rgb(0xc2415a)
             case .compatibility: return rgb(0x3f8f4f)
             }
@@ -132,6 +135,7 @@ enum SettingsPages {
             case .saves: return L("Back up your game saves and bring them back.")
             case .drives: return L("Keep games on an external drive.")
             case .appearance: return L("The size of the Library's covers, and the touch buttons in games.")
+            case .steamGridDB: return L("Browse custom covers, heroes, and logos with your own SteamGridDB API key.")
             case .advanced: return L("Logs, help and every option, for when something goes wrong.")
             case .logs: return L("What Madeira and your games wrote while running.")
             case .credits: return L("The people and projects Madeira is built on.")
@@ -160,6 +164,7 @@ enum SettingsPages {
             case .displayGraphics: return true   // the In games section (touch buttons, landscape) is always there
             case .memory: return LibraryView.runtimeSettingsShown
             case .compatibility: return CompatibilityPage.shown   // compat-page, env.MADEIRA_COMPAT_PAGE = 0
+            case .steamGridDB: return SteamGridDBSettings.enabled
             default: return true
             }
         }
@@ -172,7 +177,7 @@ enum SettingsPages {
         ("Storage", [.storage, .saves, .drives]),
         ("This device", [.jit, .signing]),
         ("Stores", [.steam, .gog, .itch, .gamejolt, .epic, .ea, .amazon, .xbox, .dlsite, .jast, .dmm]),
-        ("Look", [.appearance]),
+        ("Look", [.appearance, .steamGridDB]),
         ("Help", [.logs, .advanced]),
         ("About", [.credits]),
     ]
@@ -289,6 +294,7 @@ struct SettingsPageView: View {
             SavesSection()
         case .drives: ExternalDrivesSection()
         case .appearance: appearance
+        case .steamGridDB: SteamGridDBSettingsPage()
         case .advanced:
             Section {
                 Toggle("Extended logging", isOn: $input.diagnostics).padToggle("adv-diagnostics", $input.diagnostics)

@@ -1943,12 +1943,13 @@ struct NewLookBanner: View {
     let play: () -> Void
     let open: () -> Void
     var body: some View {
-        let hasHero = game.entry.coverFile == nil && (game.entry.steamID ?? game.entry.steamAppID) != nil
+        let hasHero = FluxLook.hasHero(game.entry)
         // Everything sits 16 pt in from the card's edge, so the cover's corners are the card's less 16 (concentric).
         let inset: CGFloat = 16
         ZStack(alignment: .bottomLeading) {
             LibraryArtwork(entry: game.entry, backdrop: true)
                 .blur(radius: hasHero ? 0 : 24)
+                .id("\(game.id)-\(game.entry.heroFile ?? "")-\(game.entry.coverFile ?? "")")
                 .overlay {
                     LinearGradient(colors: [.clear, .black.opacity(0.75)], startPoint: .center, endPoint: .bottom)
                 }
@@ -1961,7 +1962,9 @@ struct NewLookBanner: View {
                 }
                 VStack(alignment: .leading, spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(game.entry.title).font(wide ? .largeTitle.bold() : .title2.bold()).lineLimit(2).minimumScaleFactor(0.7)
+                        LibraryLogoView(entry: game.entry, maxHeight: wide ? 80 : 56, maxWidth: wide ? 360 : 240) {
+                            Text(game.entry.title).font(wide ? .largeTitle.bold() : .title2.bold()).lineLimit(2).minimumScaleFactor(0.7)
+                        }
                         Text(game.note).font(.subheadline).opacity(0.85).lineLimit(1)
                     }
                     .foregroundStyle(.white)
@@ -2387,6 +2390,7 @@ struct NewLookSettingsList: View {
     @ObservedObject private var games = NewLookGames.shared
     @ObservedObject private var irohSetting = IrohSyncSetting.shared
     @ObservedObject private var irohSync = IrohSync.shared
+    @ObservedObject private var sgdb = SteamGridDBSettings.shared
     @State private var playerID: String? = GetHelp.playerID
     @State private var memory: Bool?
     @State private var free: Int64?
@@ -2429,9 +2433,15 @@ struct NewLookSettingsList: View {
                 if !pages.isEmpty {
                     Section {
                         ForEach(pages, id: \.self) { page in
-                            let badgeValue: String? = page == .saves && irohSetting.on
-                                ? (irohSync.isPaired ? L("Paired") : L("Sync On"))
-                                : nil
+                            let badgeValue: String? = {
+                                if page == .saves && irohSetting.on {
+                                    return irohSync.isPaired ? L("Paired") : L("Sync On")
+                                }
+                                if page == .steamGridDB {
+                                    return sgdb.hasKey ? L("Connected") : L("Add API Key")
+                                }
+                                return nil
+                            }()
                             NewLookLinkRow(id: "set-" + page.key, title: L(page.title), value: badgeValue, action: { open(page) }) {
                                 NewLookBadge(symbol: page.symbol, color: page.color)
                             }
@@ -2701,6 +2711,7 @@ struct LibraryReadyGame: Identifiable {
         // starting or ending does), so progress never rebuilds the list.
         var changes: [AnyPublisher<Void, Never>] = [
             LibraryModel.shared.$entries.map { _ in () }.eraseToAnyPublisher(),
+            LibraryModel.shared.$artRevision.map { _ in () }.eraseToAnyPublisher(),
             SteamGamesModel.shared.$games.map { $0.filter(\.installed).map { "\($0.id)|\($0.library)" } }.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
             SteamGamesModel.shared.$scanned.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
             SteamOwnedLibrary.shared.$downloads.map { Set($0.keys) }.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
@@ -2750,7 +2761,10 @@ struct LibraryReadyGame: Identifiable {
         // A game was moved: its card must not keep the old folder.
         let moved = games.map(\.entry.relativePath) != all.map(\.entry.relativePath)
         if moved || games.map(\.id) != all.map(\.id) || games.map(\.played) != all.map(\.played)
-            || games.map(\.entry.title) != all.map(\.entry.title) || games.map(\.entry.coverFile) != all.map(\.entry.coverFile) {
+            || games.map(\.entry.title) != all.map(\.entry.title)
+            || games.map(\.entry.coverFile) != all.map(\.entry.coverFile)
+            || games.map(\.entry.heroFile) != all.map(\.entry.heroFile)
+            || games.map(\.entry.logoFile) != all.map(\.entry.logoFile) {
             all = games
             // In the log: which game the Library puts first, and when it was played.
             if let first = games.first {

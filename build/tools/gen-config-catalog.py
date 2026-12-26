@@ -261,6 +261,9 @@ OVERLAY = {
     # (dmm-store) app/Madeira/DMMLibrary.swift.
     "env.MADEIRA_DMM": {"category": "App & front end", "title": "FANZA / DMM: sign-in, library and downloads", "kind": "bool", "default": "1",
                 "note": "Default on. FANZA / DMM in Stores and Settings: sign in on FANZA or DMM's own login page, browse purchased Windows PC games, and install them into C:\\DMM. Installed games start without a sign-in. 0: hides FANZA / DMM; installed files stay."},
+    # (steamgriddb-artwork) app/Madeira/SteamGridDBAPI.swift.
+    "env.MADEIRA_STEAMGRIDDB": {"category": "App & front end", "title": "SteamGridDB custom artwork", "kind": "bool", "default": "1",
+                "note": "Default on. Browse and set custom covers, wide hero banners, and transparent title logos from SteamGridDB using your own personal API key stored in this device's Keychain. 0: hides SteamGridDB in Settings and game details; downloaded artwork stays."},
     # (iroh-sync) app/Madeira/IrohSync.swift.
     "env.MADEIRA_IROH_SYNC": {"category": "App & front end", "title": "Peer-to-peer save sync (iroh / Unifideck)", "kind": "bool", "default": "0",
                 "note": "Unifideck-compatible iroh P2P save sync (Settings › Saves and backups)."},

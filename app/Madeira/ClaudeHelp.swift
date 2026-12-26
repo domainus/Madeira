@@ -65,7 +65,7 @@ enum ClaudeHelp {
     /// Entry fields left out of the game's settings file: pictures, sizes and
     /// control layouts say nothing about why a game fails, and layouts are long.
     static let skippedEntryKeys: Set<String> = [
-        "id", "coverFile", "folderBytes", "metadataChecked", "metadataRevision", "steamMetadataInstall",
+        "id", "coverFile", "heroFile", "logoFile", "folderBytes", "metadataChecked", "metadataRevision", "steamMetadataInstall",
         "controls", "zones", "controlLayout", "controllerBinds", "config",
     ]
 

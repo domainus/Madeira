@@ -259,6 +259,8 @@
 		A1009C01 /* GameSetupShare.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2009C01 /* GameSetupShare.swift */; };
 		A1009C7A /* LayoutShare.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2009C7A /* LayoutShare.swift */; };
 		A1009C04 /* SteamAchievements.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2009C04 /* SteamAchievements.swift */; };
+		A100B901 /* SteamGridDBAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = A200B901 /* SteamGridDBAPI.swift */; };
+		A100B902 /* SteamGridDBViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A200B902 /* SteamGridDBViews.swift */; };
 		A100CA04 /* LogsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A200CA04 /* LogsView.swift */; };
 		A100CA01 /* ClaudeHelp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A200CA01 /* ClaudeHelp.swift */; };
 		A100CA02 /* PrivacyScrub.swift in Sources */ = {isa = PBXBuildFile; fileRef = A200CA02 /* PrivacyScrub.swift */; };
@@ -667,6 +669,8 @@
 		A2009C01 /* GameSetupShare.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GameSetupShare.swift; sourceTree = "<group>"; };
 		A2009C7A /* LayoutShare.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LayoutShare.swift; sourceTree = "<group>"; };
 		A2009C04 /* SteamAchievements.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SteamAchievements.swift; sourceTree = "<group>"; };
+		A200B901 /* SteamGridDBAPI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SteamGridDBAPI.swift; sourceTree = "<group>"; };
+		A200B902 /* SteamGridDBViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SteamGridDBViews.swift; sourceTree = "<group>"; };
 		A200CA04 /* LogsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LogsView.swift; sourceTree = "<group>"; };
 		A200CA01 /* ClaudeHelp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClaudeHelp.swift; sourceTree = "<group>"; };
 		A200CA02 /* PrivacyScrub.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PrivacyScrub.swift; sourceTree = "<group>"; };
@@ -1019,6 +1023,8 @@
 				A2009C01 /* GameSetupShare.swift */,
 				A2009C7A /* LayoutShare.swift */,
 				A2009C04 /* SteamAchievements.swift */,
+				A200B901 /* SteamGridDBAPI.swift */,
+				A200B902 /* SteamGridDBViews.swift */,
 				A200CA04 /* LogsView.swift */,
 				A200CA01 /* ClaudeHelp.swift */,
 				A200CA02 /* PrivacyScrub.swift */,
@@ -1616,6 +1622,8 @@
 				A1009C01 /* GameSetupShare.swift in Sources */,
 				A1009C7A /* LayoutShare.swift in Sources */,
 				A1009C04 /* SteamAchievements.swift in Sources */,
+				A100B901 /* SteamGridDBAPI.swift in Sources */,
+				A100B902 /* SteamGridDBViews.swift in Sources */,
 				A100CA04 /* LogsView.swift in Sources */,
 				A100CA01 /* ClaudeHelp.swift in Sources */,
 				A100CA02 /* PrivacyScrub.swift in Sources */,
