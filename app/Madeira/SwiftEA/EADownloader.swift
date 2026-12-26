@@ -34,13 +34,18 @@ enum EADownloadSafe {
 enum EADownloadError: LocalizedError {
     case diskSpace(needed: Int64)
     case file(String)
+    /// The server sent a file's bytes, and they are wrong.
+    case damaged(String)
     case unsafePath(String)
+
+    var isDamage: Bool { if case .damaged = self { return true }; return false }
 
     var errorDescription: String? {
         switch self {
         case .diskSpace(let needed):
             return "Not enough free space on this device: this download needs about \(ByteCountFormatter.string(fromByteCount: needed, countStyle: .file)) more. Free some space, then try again."
         case .file(let reason): return "A game file could not be downloaded from EA (\(reason)). Try again to continue."
+        case .damaged(let reason): return EADownloadError.file(reason).errorDescription
         case .unsafePath(let name): return "EA's build names a file outside the game's folder (\(name))."
         }
     }
@@ -56,7 +61,26 @@ struct EABuildArchive: Sendable {
     var installBytes: Int64 { files.reduce(0) { $0 + $1.uncompressedSize } }
 }
 
-/// Reading from EA's CDN by byte range.
+/// Which copy of the archive a file's bytes come from: its size and ETag (or date), as the
+/// first answer gave them. A transfer goes on after a drop only from the same copy.
+final class EAArchiveVersion: @unchecked Sendable {
+    private let lock = NSLock()
+    private var first: String?
+    private var differs = false
+    var changed: Bool { lock.withLock { differs } }
+
+    func accept(_ response: HTTPURLResponse) -> Bool {
+        let size = response.value(forHTTPHeaderField: "Content-Range")?.split(separator: "/").last.map(String.init)
+        let copy = (size ?? "") + "|" + (response.value(forHTTPHeaderField: "ETag") ?? response.value(forHTTPHeaderField: "Last-Modified") ?? "")
+        return lock.withLock {
+            if let first, first != copy { differs = true } else { first = copy }
+            return !differs
+        }
+    }
+}
+
+/// Reading from EA's CDN by byte range. One `stream` at a time: a slow reader holds up the
+/// session's callbacks.
 final class EARangeClient: @unchecked Sendable {
     private let http: URLSession
 
@@ -90,38 +114,87 @@ final class EARangeClient: @unchecked Sendable {
         var request = URLRequest(url: url)
         request.setValue("bytes=\(range.lowerBound)-\(range.upperBound - 1)", forHTTPHeaderField: "Range")
         let (data, response) = try await http.data(for: request)
-        guard let http = response as? HTTPURLResponse, http.statusCode == 206 || http.statusCode == 200 else {
-            throw EADownloadError.file("HTTP \((response as? HTTPURLResponse)?.statusCode ?? 0)")
-        }
+        if let problem = Self.problem(response, range: range) { throw problem }
         return data
     }
 
-    /// Bytes `range` of the archive as they arrive.
-    func stream(_ url: URL, range: Range<Int64>) -> AsyncThrowingStream<Data, Error> {
+    /// Why an answer does not hold `range` of the archive, or nil when it does.
+    private static func problem(_ response: URLResponse, range: Range<Int64>) -> EADownloadError? {
+        guard let http = response as? HTTPURLResponse, http.statusCode == 206 || http.statusCode == 200 else {
+            return .file("HTTP \((response as? HTTPURLResponse)?.statusCode ?? 0)")
+        }
+        // 200 is the archive from its first byte.
+        if http.statusCode == 200 { return range.lowerBound == 0 ? nil : .file("range ignored") }
+        let first = http.value(forHTTPHeaderField: "Content-Range")?.split(whereSeparator: { $0 == " " || $0 == "-" }).dropFirst().first.flatMap { Int64($0) }
+        return first == nil || first == range.lowerBound ? nil : .file("wrong range")
+    }
+
+    /// Bytes `range` of the archive as they arrive. The transfer waits while the reader is
+    /// more than `StreamDelegate.limit` bytes behind, so a fast link cannot fill the memory.
+    func stream(_ url: URL, range: Range<Int64>, version: EAArchiveVersion? = nil) -> AsyncMapSequence<AsyncThrowingStream<Data, Error>, Data> {
         var request = URLRequest(url: url)
         request.setValue("bytes=\(range.lowerBound)-\(range.upperBound - 1)", forHTTPHeaderField: "Range")
-        let http = self.http
-        return AsyncThrowingStream { continuation in
-            let delegate = StreamDelegate(continuation: continuation)
-            let task = http.dataTask(with: request)
-            task.delegate = delegate
-            continuation.onTermination = { _ in task.cancel() }
-            task.resume()
+        let task = http.dataTask(with: request)
+        let (stream, continuation) = AsyncThrowingStream<Data, Error>.makeStream()
+        let delegate = StreamDelegate(continuation: continuation, accept: { response in
+            if let problem = Self.problem(response, range: range) { return problem }
+            guard let version, let http = response as? HTTPURLResponse else { return nil }
+            return version.accept(http) ? nil : .file("build changed")
+        })
+        task.delegate = delegate
+        continuation.onTermination = { _ in
+            task.cancel()
+            delegate.end()
+        }
+        task.resume()
+        return stream.map { data in
+            delegate.taken(data.count)
+            return data
         }
     }
 
-    private final class StreamDelegate: NSObject, URLSessionDataDelegate {
+    private final class StreamDelegate: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+        /// Bytes that may wait for the reader before the transfer does.
+        static let limit = 4 << 20
         let continuation: AsyncThrowingStream<Data, Error>.Continuation
-        init(continuation: AsyncThrowingStream<Data, Error>.Continuation) { self.continuation = continuation }
+        private let accept: @Sendable (URLResponse) -> EADownloadError?
+        private let changed = NSCondition()
+        private var waiting = 0
+        private var ended = false
+        init(continuation: AsyncThrowingStream<Data, Error>.Continuation, accept: @escaping @Sendable (URLResponse) -> EADownloadError?) {
+            self.continuation = continuation
+            self.accept = accept
+        }
         func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
                         completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
-            guard let http = response as? HTTPURLResponse, http.statusCode == 206 || http.statusCode == 200 else {
-                continuation.finish(throwing: EADownloadError.file("HTTP \((response as? HTTPURLResponse)?.statusCode ?? 0)"))
+            if let problem = accept(response) {
+                continuation.finish(throwing: problem)
                 completionHandler(.cancel); return
             }
             completionHandler(.allow)
         }
-        func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) { continuation.yield(data) }
+        func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+            changed.withLock { waiting += data.count }
+            // Without the lock: yield takes the reading task's own lock, which a cancel holds
+            // while it calls `end`.
+            continuation.yield(data)
+            // Not URLSessionTask.suspend: tens of MB still arrive after it.
+            changed.withLock {
+                while waiting > Self.limit, !ended { changed.wait() }
+            }
+        }
+        /// The reader took `count` bytes.
+        func taken(_ count: Int) {
+            changed.lock(); defer { changed.unlock() }
+            waiting -= count
+            changed.signal()
+        }
+        /// The reader is gone.
+        func end() {
+            changed.lock(); defer { changed.unlock() }
+            ended = true
+            changed.signal()
+        }
         func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
             if let error { continuation.finish(throwing: error) } else { continuation.finish() }
         }
@@ -153,32 +226,28 @@ final class EARangeClient: @unchecked Sendable {
 }
 
 /// Raw DEFLATE (or a stored entry) to a file, with the CRC-32 and size of what came out.
-/// The decoder is EAInflate (EAFormats.swift), host-tested against zlib.
 private final class EAInflater {
     /// The decoder, nil for a stored (uncompressed) entry.
-    private var inflate: EAInflate?
+    private let inflate: EAInflate?
     private let handle: FileHandle
     private(set) var crc = EACRC32()
     private(set) var written: Int64 = 0
     /// The DEFLATE stream reached its final block's end (always true for a stored entry).
     var ended: Bool { inflate?.finished ?? true }
 
-    init(handle: FileHandle, inflate: Bool) {
+    init(handle: FileHandle, inflate: Bool) throws {
         self.handle = handle
-        self.inflate = inflate ? EAInflate() : nil
+        do { self.inflate = inflate ? try EAInflate() : nil } catch { throw EADownloadError.file("inflate") }
     }
 
-    func write(_ data: Data, last: Bool) throws {
-        let out: Data
-        if inflate != nil {
-            do { out = Data(try inflate!.feed(data)) } catch { throw EADownloadError.file("inflate") }
-        } else {
-            out = data
-        }
-        if !out.isEmpty {
-            try handle.write(contentsOf: out)
-            crc.update(out); written += Int64(out.count)
-        }
+    func write(_ data: Data) throws {
+        guard let inflate else { try put(data); return }
+        do { try inflate.feed(data, output: put) } catch is EAInflate.Failure { throw EADownloadError.damaged("inflate") }
+    }
+
+    private func put(_ out: Data) throws {
+        try handle.write(contentsOf: out)
+        crc.update(out); written += Int64(out.count)
     }
 }
 
@@ -279,11 +348,12 @@ final class EAJournal {
 }
 
 final class EADownloader: @unchecked Sendable {
-    private let client = EARangeClient()
-    /// Files fetched at once. Each is one range request, streamed.
-    private let parallel = 4
+    /// One per file fetched at once. Each file is one range request, streamed.
+    private let clients = (0..<4).map { _ in EARangeClient() }
+    /// Seconds before a file's second attempt, longer before each further one (tests set 0).
+    var retryDelay: Double = 2
 
-    func archive(_ url: URL) async throws -> EABuildArchive { try await client.archive(url) }
+    func archive(_ url: URL) async throws -> EABuildArchive { try await clients[0].archive(url) }
 
     struct Result: Sendable {
         var filesWritten: Int
@@ -330,8 +400,11 @@ final class EADownloader: @unchecked Sendable {
             }
         }
 
+        // Files a killed run was still writing.
+        Self.removeUnfinishedFiles(in: folder)
+
         // Free space: what has to be written, less what the files being replaced hold, plus
-        // the old copies that are still there while their new ones (`parallel` at once) are written.
+        // the old copies that are still there while their new ones (`clients.count` at once) are written.
         var needed: Int64 = 0
         var replaced: [Int64] = []
         for entry in toFetch {
@@ -340,7 +413,7 @@ final class EADownloader: @unchecked Sendable {
             needed += max(0, entry.uncompressedSize - old)
             replaced.append(old)
         }
-        needed += replaced.sorted(by: >).prefix(parallel).reduce(0, +)
+        needed += replaced.sorted(by: >).prefix(clients.count).reduce(0, +)
         if let free = Self.freeSpace(at: folder), needed + 512 << 20 > free {
             throw EADownloadError.diskSpace(needed: needed + 512 << 20 - free)
         }
@@ -357,47 +430,52 @@ final class EADownloader: @unchecked Sendable {
         // Largest first: the long transfers start early and the small files fill the gaps.
         // A file that fails all its attempts does not stop the others: the pass finishes,
         // the failed files get two more passes (one at a time), and only then does the
-        // download fail, naming the first file that still would not come.
+        // download fail, naming the first file that still would not come. A file that
+        // arrived twice with the wrong bytes is not asked for again.
         var order = toFetch.sorted { $0.compressedSize > $1.compressedSize }
+        var damaged: Error?
+        let retryDelay = self.retryDelay
         for pass in 1...3 where !order.isEmpty {
             var failed: [(EAZipEntry, Error)] = []
-            let width = pass == 1 ? parallel : 1
-            try await withThrowingTaskGroup(of: (EAZipEntry, Swift.Result<UInt64, Error>).self) { group in
+            let width = pass == 1 ? clients.count : 1
+            try await withThrowingTaskGroup(of: (EARangeClient, EAZipEntry, Swift.Result<UInt64, Error>).self) { group in
                 var next = 0
-                func add() {
+                func add(_ client: EARangeClient) {
                     guard next < order.count else { return }
                     let entry = order[next]; next += 1
-                    group.addTask { [client] in
+                    group.addTask {
                         try Task.checkCancellation()
                         do {
-                            let bytes = try await Self.fetch(entry, archive: archive, client: client, folder: folder, meter: meter)
+                            let bytes = try await Self.fetch(entry, archive: archive, client: client, folder: folder, meter: meter, retryDelay: retryDelay)
                             journal.record(entry)
-                            return (entry, .success(bytes))
+                            return (client, entry, .success(bytes))
                         } catch is CancellationError {
                             throw CancellationError()
                         } catch {
                             if Task.isCancelled { throw CancellationError() }
                             if Self.outOfSpace(error) { throw error }   // no other file would fit either
-                            return (entry, .failure(error))
+                            return (client, entry, .failure(error))
                         }
                     }
                 }
-                for _ in 0..<width { add() }
-                while let (entry, result) = try await group.next() {
+                for client in clients.prefix(width) { add(client) }
+                while let (client, entry, result) = try await group.next() {
                     switch result {
                     case .success(let bytes): fetched += bytes; written += 1
+                    case .failure(let error as EADownloadError) where error.isDamage: damaged = damaged ?? error
                     case .failure(let error): failed.append((entry, error))
                     }
-                    add()
+                    add(client)
                 }
             }
             order = failed.map(\.0)
             if !failed.isEmpty {
                 EALog.event("[ea-download] pass=\(pass) failed-files=\(failed.count) first=\((failed[0].1 as? EADownloadError)?.errorDescription?.prefix(60) ?? "\(type(of: failed[0].1))")")
                 if pass == 3 { throw failed[0].1 }
-                try await Task.sleep(nanoseconds: 5_000_000_000)
+                try await Task.sleep(nanoseconds: UInt64(retryDelay * 2.5e9))
             }
         }
+        if let damaged { throw damaged }
         meter.set { $0.phase = .finishing }
 
         // An update: files the new build no longer has.
@@ -414,6 +492,16 @@ final class EADownloader: @unchecked Sendable {
 
     static func url(_ folder: URL, _ parts: [String]) -> URL {
         parts.reduce(folder) { $0.appendingPathComponent($1) }
+    }
+
+    private static let unfinishedSuffix = ".madeira-part"
+
+    private static func removeUnfinishedFiles(in folder: URL) {
+        let root = folder.resolvingSymlinksInPath()
+        let paths = FileManager.default.enumerator(atPath: root.path)
+        while let path = paths?.nextObject() as? String {
+            if path.hasSuffix(unfinishedSuffix) { try? FileManager.default.removeItem(at: root.appendingPathComponent(path)) }
+        }
     }
 
     /// Whether the file on disk has the entry's size and CRC-32.
@@ -439,7 +527,8 @@ final class EADownloader: @unchecked Sendable {
 
     /// One file: its local header and data in one range, inflated into place. Returns the
     /// compressed bytes fetched.
-    private static func fetch(_ entry: EAZipEntry, archive: EABuildArchive, client: EARangeClient, folder: URL, meter: EAMeter) async throws -> UInt64 {
+    private static func fetch(_ entry: EAZipEntry, archive: EABuildArchive, client: EARangeClient, folder: URL, meter: EAMeter,
+                              retryDelay: Double) async throws -> UInt64 {
         guard let parts = EAZipDirectory.safeComponents(entry.name) else { throw EADownloadError.unsafePath(entry.name) }
         let destination = url(folder, parts)
         try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -448,97 +537,108 @@ final class EADownloader: @unchecked Sendable {
             return 0
         }
         guard entry.method == 0 || entry.method == 8 else { throw EADownloadError.file("compression method \(entry.method)") }
-        let temporary = destination.deletingLastPathComponent().appendingPathComponent("." + destination.lastPathComponent + ".madeira-part")
+        let temporary = destination.deletingLastPathComponent().appendingPathComponent("." + destination.lastPathComponent + unfinishedSuffix)
         try? FileManager.default.removeItem(at: temporary)
         guard FileManager.default.createFile(atPath: temporary.path, contents: nil) else { throw EADownloadError.file("create") }
         let handle = try FileHandle(forWritingTo: temporary)
         var closed = false
         defer { if !closed { try? handle.close(); try? FileManager.default.removeItem(at: temporary) } }
 
-        var attempt = 0
+        let logRetry = { (attempt: Int, reason: Error) in
+            EALog.event("[ea-download] retry file attempt=\(attempt) reason=\((reason as? EADownloadError)?.errorDescription?.prefix(60) ?? "\(type(of: reason))")")
+        }
+        // The expected header length comes from the central directory, with a little room.
+        let guess = 30 + Int64(entry.name.utf8.count) + 64
+        // What is received stays across attempts: the decoder and the file go on where the
+        // connection broke. nil: the file starts over.
+        var inflater: EAInflater?
+        var version = EAArchiveVersion()
+        var dataStart: Int64?      // where the entry's data begins, once its local header is read
+        var remaining = entry.compressedSize
+        var intact = true          // the decoder took everything `remaining` no longer counts
+        var firstChunk = 0
+        // Only an attempt that got further than all before it counts as progress.
+        var attempt = 0, furthest: Int64 = 0, startedOver = false
         while true {
             attempt += 1
-            // Bytes this attempt added to the progress; a failed attempt takes them back, so
-            // retries do not push the count past the total (build 58: 39.2 MB of 32.4 MB).
-            var counted: UInt64 = 0
             do {
-                try handle.truncate(atOffset: 0)
-                let inflater = EAInflater(handle: handle, inflate: entry.method == 8)
-                // The local header (30 bytes, its own name and extra field) then the data; the
-                // expected header length comes from the central directory, with a little room.
-                let nameLength = Int64(entry.name.utf8.count)
-                let guess = 30 + nameLength + 64
-                let start = entry.localHeaderOffset
-                let end = min(archive.fileSize, start + guess + entry.compressedSize)
-                var header = Data()
-                var headerLength: Int?
-                var headerDone = false
-                var firstChunk = 0
-                var remaining = entry.compressedSize
-                var fetched: UInt64 = 0
-                for try await chunk in client.stream(archive.url, range: start..<end) {
-                    var data = Data(chunk)
-                    if !headerDone {
-                        // The header can arrive in pieces (a new connection's first record is
-                        // often tiny): keep collecting until the whole header is here. Build 58
-                        // took the piece after a short first chunk as data, and the file's
-                        // checksum failed every time.
-                        if firstChunk == 0 { firstChunk = data.count }
-                        header.append(data)
-                        guard header.count >= 30 else { continue }
-                        if headerLength == nil {
-                            guard let length = EAZipDirectory.localHeaderLength(header) else { throw EADownloadError.file("local header") }
-                            headerLength = length
-                        }
-                        guard let length = headerLength, header.count >= length else { continue }
-                        data = Data(header[length...])
-                        header = Data()
-                        headerDone = true
-                    }
-                    if Int64(data.count) > remaining { data = Data(data.prefix(Int(remaining))) }
-                    remaining -= Int64(data.count)
-                    fetched += UInt64(data.count)
-                    meter.add(UInt64(data.count)); counted += UInt64(data.count)
-                    try inflater.write(data, last: remaining == 0)
-                    if remaining == 0 { break }
+                let decoder: EAInflater
+                if let inflater { decoder = inflater } else {
+                    try handle.truncate(atOffset: 0)
+                    decoder = try EAInflater(handle: handle, inflate: entry.method == 8)
+                    inflater = decoder
                 }
-                if remaining > 0, let headerLength {
-                    // The header was longer than guessed: the rest of the data in a second range.
-                    // When the header itself ran past the first range, no data was written yet
-                    // and this fetches all of it from just after the header.
-                    let dataStart = start + Int64(headerLength) + (entry.compressedSize - remaining)
-                    for try await chunk in client.stream(archive.url, range: dataStart..<dataStart + remaining) {
+                while remaining > 0 {
+                    // First the local header (30 bytes, its own name and extra field) and the
+                    // data in one range; after a drop, or when the header was longer than
+                    // guessed, what is still missing of the data.
+                    var headerDone = dataStart != nil
+                    let withHeader = !headerDone
+                    let start = dataStart.map { $0 + entry.compressedSize - remaining } ?? entry.localHeaderOffset
+                    let end = withHeader ? min(archive.fileSize, start + guess + entry.compressedSize) : start + remaining
+                    var header = Data()
+                    for try await chunk in client.stream(archive.url, range: start..<end, version: version) {
                         var data = Data(chunk)
+                        if !headerDone {
+                            // The header can arrive in pieces (a new connection's first record is
+                            // often tiny): keep collecting until the whole header is here. Build 58
+                            // took the piece after a short first chunk as data, and the file's
+                            // checksum failed every time.
+                            if header.isEmpty { firstChunk = data.count }
+                            header.append(data)
+                            guard header.count >= 30 else { continue }
+                            guard let length = EAZipDirectory.localHeaderLength(header) else { throw EADownloadError.file("local header") }
+                            dataStart = start + Int64(length)
+                            guard header.count >= length else { continue }
+                            data = Data(header[length...])
+                            headerDone = true
+                        }
                         if Int64(data.count) > remaining { data = Data(data.prefix(Int(remaining))) }
+                        intact = false
+                        try decoder.write(data)
+                        intact = true
                         remaining -= Int64(data.count)
-                        fetched += UInt64(data.count)
-                        meter.add(UInt64(data.count)); counted += UInt64(data.count)
-                        try inflater.write(data, last: remaining == 0)
+                        meter.add(UInt64(data.count))
                         if remaining == 0 { break }
                     }
+                    guard remaining == 0 || (withHeader && dataStart != nil) else { throw EADownloadError.file("short read") }
                 }
-                guard remaining == 0 else { throw EADownloadError.file("short read") }
-                try inflater.write(Data(), last: true)
-                guard inflater.written == entry.uncompressedSize, inflater.crc.checksum == entry.crc32 else {
-                    EALog.event("[ea-download] checksum name=\(parts.last!) method=\(entry.method) size=\(inflater.written)/\(entry.uncompressedSize)"
-                                + " crc=\(String(inflater.crc.checksum, radix: 16))/\(String(entry.crc32, radix: 16)) header=\(headerLength ?? -1)/\(guess)"
-                                + " first-chunk=\(firstChunk) compressed=\(entry.compressedSize) ended=\(inflater.ended ? 1 : 0)")
-                    throw EADownloadError.file("checksum " + parts.last!)
+                guard decoder.written == entry.uncompressedSize, decoder.crc.checksum == entry.crc32 else {
+                    EALog.event("[ea-download] checksum name=\(parts.last!) method=\(entry.method) size=\(decoder.written)/\(entry.uncompressedSize)"
+                                + " crc=\(String(decoder.crc.checksum, radix: 16))/\(String(entry.crc32, radix: 16)) header=\((dataStart ?? -1) - entry.localHeaderOffset)/\(guess)"
+                                + " first-chunk=\(firstChunk) compressed=\(entry.compressedSize) ended=\(decoder.ended ? 1 : 0)")
+                    throw EADownloadError.damaged("checksum " + parts.last!)
                 }
                 try handle.close(); closed = true
                 try? FileManager.default.removeItem(at: destination)
                 try FileManager.default.moveItem(at: temporary, to: destination)
-                return fetched
+                return UInt64(entry.compressedSize)
             } catch is CancellationError {
                 throw CancellationError()
             } catch let error as URLError where error.code == .cancelled {
                 throw CancellationError()
             } catch {
-                meter.remove(counted)
                 if Task.isCancelled { throw CancellationError() }
-                guard attempt < 4, !outOfSpace(error) else { throw error }
-                EALog.event("[ea-download] retry file attempt=\(attempt) reason=\((error as? EADownloadError)?.errorDescription?.prefix(60) ?? "\(type(of: error))")")
-                try await Task.sleep(nanoseconds: UInt64(attempt) * 2_000_000_000)
+                if outOfSpace(error) { meter.remove(UInt64(entry.compressedSize - remaining)); throw error }
+                let received = entry.compressedSize - remaining, gained = received - furthest
+                furthest = max(furthest, received)
+                let damaged = (error as? EADownloadError)?.isDamage == true
+                if damaged || !intact || version.changed {
+                    meter.remove(UInt64(received))
+                    inflater = nil; version = EAArchiveVersion(); dataStart = nil; remaining = entry.compressedSize; intact = true
+                }
+                if damaged {
+                    // Wrong bytes: the whole file once more, no further.
+                    if startedOver { throw error }
+                    startedOver = true; furthest = 0; attempt = 0
+                    logRetry(attempt, error)
+                    continue
+                }
+                if gained > 0 { attempt = 0 }
+                guard attempt < 4 else { meter.remove(UInt64(entry.compressedSize - remaining)); throw error }
+                logRetry(attempt, error)
+                // A connection that brought something worth its set-up is asked for the rest at once.
+                if gained < 1 << 20 { try await Task.sleep(nanoseconds: UInt64(Double(max(1, attempt)) * retryDelay * 1e9)) }
             }
         }
     }

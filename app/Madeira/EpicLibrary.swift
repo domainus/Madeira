@@ -176,7 +176,12 @@ struct EpicInstalledGame: Codable, Sendable {
             .trimmingCharacters(in: CharacterSet(charactersIn: ". ").union(.whitespaces))
         return cleaned.isEmpty ? "game" : String(cleaned.prefix(120))
     }
-    private struct Cache: Codable { var version: Int; var updated: Date; var account: String; var games: [EpicOwnedGame]; var dlc: [EpicOwnedDLC]? = nil }
+    private struct Cache: Codable {
+        var version: Int; var updated: Date; var account: String; var games: [EpicOwnedGame]; var dlc: [EpicOwnedDLC]? = nil
+        /// `notGames`, and the Madeira build that decided them; nil in an older cache.
+        var notGames: [EpicAsset: Date]?
+        var build: String?
+    }
     private static func accountKey(_ id: String) -> String {
         SHA256.hash(data: Data(id.utf8)).map { String(format: "%02x", $0) }.joined()
     }
@@ -211,12 +216,15 @@ struct EpicInstalledGame: Codable, Sendable {
         owned = cache.games; dlc = cache.dlc ?? []; libraryUpdated = cache.updated
         // A list from before Madeira kept DLC is read again.
         if Self.dlcEnabled, cache.dlc == nil { libraryUpdated = nil }
+        // Another Madeira build may have other rules for what a game is.
+        notGames = cache.build == BuildStamp.text ? cache.notGames ?? [:] : [:]
     }
 
     private func writeCache(account: String) {
         guard let updated = libraryUpdated else { return }
         try? FileManager.default.createDirectory(at: Self.support, withIntermediateDirectories: true)
-        try? JSONEncoder().encode(Cache(version: 1, updated: updated, account: Self.accountKey(account), games: owned, dlc: dlc))
+        try? JSONEncoder().encode(Cache(version: 1, updated: updated, account: Self.accountKey(account), games: owned, dlc: dlc,
+                                       notGames: notGames, build: BuildStamp.text))
             .write(to: Self.cacheURL, options: .atomic)
     }
 
@@ -251,13 +259,19 @@ struct EpicInstalledGame: Codable, Sendable {
 
     // MARK: Account
 
+    /// Counts sign-ins and sign-outs. A library refresh that began before one is dropped, so
+    /// nothing of the old account is shown or saved, and the new account's can start at once.
+    private var accountTurn = 0
+    private func dropRefresh() { accountTurn += 1; refreshing = false }
+
     /// The authorization code from Epic's login page (EpicSignInView).
     func signIn(code: String) async throws {
         let session = try await api.signIn(authorizationCode: code)
+        dropRefresh()
         signedIn = true
         accountName = session.displayName
         accountID = session.accountID
-        owned = []; dlc = []; libraryUpdated = nil
+        owned = []; dlc = []; notGames = [:]; libraryUpdated = nil
         await refreshLibrary(interactive: true)
         EpicCloud.shared.startupCheck()
     }
@@ -268,11 +282,13 @@ struct EpicInstalledGame: Codable, Sendable {
         for app in Array(downloads.keys) { pause(app) }
         Task { await api.signOut() }
         try? FileManager.default.removeItem(at: Self.cacheURL)
-        signedIn = false; accountName = nil; accountID = nil; owned = []; dlc = []; libraryUpdated = nil
+        dropRefresh()
+        signedIn = false; accountName = nil; accountID = nil; owned = []; dlc = []; notGames = [:]; libraryUpdated = nil
     }
 
     private func handle(_ error: Error, context: String, report: Bool) {
         if case EpicAPIError.signedOut = error {
+            dropRefresh()
             signedIn = false; accountName = nil; accountID = nil
         }
         let reason = (error as? EpicAPIError)?.reason ?? (error as? URLError).map { "url-\($0.code.rawValue)" } ?? String(describing: type(of: error))
@@ -282,12 +298,23 @@ struct EpicInstalledGame: Codable, Sendable {
 
     // MARK: Library
 
+    /// Assets the catalog said are not games (DLC, add-ons, engines), and when it said so. The
+    /// whole asset is the key: a new build or catalog item is looked up again, and so is every
+    /// one after a week. Only the catalog's own answer counts, never a failed lookup.
+    private var notGames: [EpicAsset: Date] = [:]
+    private static let notGamesLifetime: TimeInterval = 7 * 24 * 3600
+
     func refreshLibrary(interactive: Bool = true) async {
         guard Self.enabled, signedIn, !refreshing else { return }
+        let turn = accountTurn
         refreshing = true
-        defer { refreshing = false }
+        defer { if turn == accountTurn { refreshing = false } }
         do {
-            let assets = try await api.assets().filter { $0.namespace != "ue" }
+            let now = Date()
+            let listed = try await api.assets().filter { $0.namespace != "ue" }
+            guard turn == accountTurn else { return }
+            var skipped = notGames.filter { (0..<Self.notGamesLifetime).contains(now.timeIntervalSince($0.value)) }
+            let assets = listed.filter { skipped[$0] == nil }
             var known = Dictionary(owned.map { ($0.appName, $0) }, uniquingKeysWith: { a, _ in a })
             let knownDLC = Dictionary(dlc.map { ($0.appName, $0) }, uniquingKeysWith: { a, _ in a })
             // Catalog details for new games, games whose build changed and games cached without
@@ -306,19 +333,23 @@ struct EpicInstalledGame: Codable, Sendable {
                 }
                 for _ in 0..<8 { add() }
                 while let (app, item) = try await group.next() {
+                    guard turn == accountTurn else { group.cancelAll(); return }
                     if let item { details[app] = item }
                     add()
                 }
             }
+            guard turn == accountTurn else { return }
             // An item whose details did not arrive, and that is not known from before, is asked
             // for once more, one at a time: without details it is missing from the list.
             var missing = wanted.filter { details[$0.appName] == nil && known[$0.appName] == nil && knownDLC[$0.appName] == nil }
             if Self.dlcEnabled {
                 for asset in missing.prefix(50) {
+                    guard turn == accountTurn else { return }
                     details[asset.appName] = try? await api.catalogItem(namespace: asset.namespace, id: asset.catalogItemId)
                 }
                 missing.removeAll { details[$0.appName] != nil }
             }
+            guard turn == accountTurn else { return }
             var addOns: [EpicOwnedDLC] = []
             var games: [EpicOwnedGame] = []
             for asset in assets {
@@ -327,9 +358,10 @@ struct EpicInstalledGame: Codable, Sendable {
                         addOns.append(EpicOwnedDLC(appName: asset.appName, title: item.title.isEmpty ? asset.appName : item.title,
                                                    namespace: asset.namespace, catalogItemID: asset.catalogItemId,
                                                    buildVersion: asset.buildVersion, mainGameID: main))
+                        known[asset.appName] = nil; continue
                     }
                     if item.isDLC || item.attributes["ThirdPartyManagedApp"] != nil || !Self.isGame(categories: item.categories) {
-                        known[asset.appName] = nil; continue
+                        known[asset.appName] = nil; skipped[asset] = now; continue
                     }
                     let images = item.images
                     games.append(EpicOwnedGame(
@@ -351,10 +383,13 @@ struct EpicInstalledGame: Codable, Sendable {
             }
             owned = games.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
             dlc = addOns.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+            let current = Set(listed)
+            notGames = skipped.filter { current.contains($0.key) }
             libraryUpdated = Date()
-            if let account = await api.account() { writeCache(account: account.id); accountName = account.name }
-            EpicLog.event("[epic-library] owned assets=\(assets.count) games=\(owned.count) dlc=\(dlc.count) no-details=\(missing.count)")
+            if let account = await api.account(), turn == accountTurn { writeCache(account: account.id); accountName = account.name }
+            EpicLog.event("[epic-library] owned assets=\(listed.count) games=\(owned.count) dlc=\(dlc.count) looked-up=\(wanted.count) no-details=\(missing.count)")
         } catch {
+            guard turn == accountTurn else { return }
             handle(error, context: "library", report: interactive)
         }
     }

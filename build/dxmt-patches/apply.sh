@@ -12,10 +12,22 @@
 set -eu
 R="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 S="$R/dxmt"
-# The pinned DXMT commit already holds every patch in this folder (its .madeira-patches file says so).
-if [ "${1:-}" != --revert ] && [ -f "$S/.madeira-patches" ]; then echo "dxmt-patches: in the pinned commit"; exit 0; fi
+# The pinned DXMT commit already holds patches 0001..0097 (its .madeira-patches file says so).
+# Apply/revert any higher-numbered patches added after that pin; skip the baked-in ones.
 shopt -s nullglob
 patches=("$R"/build/dxmt-patches/*.patch)
+if [ -f "$S/.madeira-patches" ]; then
+    extra=()
+    for p in "${patches[@]}"; do
+        num="$(basename "$p" | sed -n 's/^\([0-9]*\)-.*/\1/p')"
+        if [ -n "$num" ] && [ "$((10#$num))" -gt 97 ]; then extra+=("$p"); fi
+    done
+    if [ ${#extra[@]} -eq 0 ]; then
+        [ "${1:-}" = --revert ] || echo "dxmt-patches: in the pinned commit"
+        exit 0
+    fi
+    patches=("${extra[@]}")
+fi
 # Nothing to do without patches (and bash 3.2 under set -u rejects "${patches[@]}" when empty).
 [ ${#patches[@]} -gt 0 ] || exit 0
 if [ "${1:-}" = --revert ]; then
@@ -38,7 +50,7 @@ while IFS= read -r f; do
     [ -f "$S/$f" ] || continue
     mkdir -p "$scratch/$(dirname "$f")"
     cp "$S/$f" "$scratch/$f"
-done < <(sed -n 's#^+++ b/\([^\t]*\).*#\1#p' "${patches[@]}" | sort -u)
+done < <(sed -n 's#^+++ b/##p' "${patches[@]}" | cut -f1 | sort -u)
 applied=()
 for ((i = ${#patches[@]} - 1; i >= 0; i--)); do
     applied[$i]=0

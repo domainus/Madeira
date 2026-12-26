@@ -117,3 +117,5 @@ patches onto it (or drop a patch the new pin already covers).
 0096 dxmt-d9-indexed-vertex-range (Resident Evil 4 (2005): far less data copied per draw; env.DXMT_D9_VB_RANGE_INDEXED; from BCD by thebcd69, GPL-3.0; source: fix dxmt-d9-indexed-vertex-range/README.md)
 
 0097 pause-game (the in-game menu's Pause holds the game at its next picture; env.MADEIRA_PAUSE_GAME; the idea is from BCD by thebcd69; source: fix pause-game/README.md)
+
+0098 dynamic-rename-no-walk (rename a dynamic buffer without walking its retired names; env.MADEIRA_DYN_BISECT)

@@ -128,6 +128,10 @@ static kern_return_t fake_mach_vm_region( fake_task_t t, mach_vm_address_t *a, m
 /* ---- stubs for the reply path */
 static struct { int reply_fd; } thread_data;
 #define ntdll_get_thread_data() (&thread_data)
+#define HandleToULong(h) ((unsigned int)(uintptr_t)(h))
+static struct { struct { void *UniqueThread; } ClientId; } fake_teb;
+#define NtCurrentTeb() (&fake_teb)
+void ios_wineserver_ring( unsigned int tid ) { (void)tid; }   /* check-srv-large-requests.py */
 static jmp_buf fatal_jmp;
 static int fatal_armed, fatal_errno;
 static void __attribute__((noreturn)) server_protocol_perror( const char *err )

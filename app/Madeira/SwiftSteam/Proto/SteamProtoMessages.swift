@@ -703,6 +703,8 @@ struct CMsgClientPICSProductInfoResponse {
     struct PackageInfo {
         var packageid: UInt32 = 0
         var changeNumber: UInt32 = 0
+        /// Field 3, set when the request lacked a valid access token.
+        var missingToken = false
         var buffer: Data = Data()
     }
 
@@ -743,6 +745,7 @@ struct CMsgClientPICSProductInfoResponse {
                     switch subTag.fieldNumber {
                     case 1: pkg.packageid = UInt32(truncatingIfNeeded: try subDecoder.readVarint())
                     case 2: pkg.changeNumber = UInt32(truncatingIfNeeded: try subDecoder.readVarint())
+                    case 3 where subTag.wireType == .varint: pkg.missingToken = try subDecoder.readVarint() != 0
                     case 5: pkg.buffer = try subDecoder.readBytes()
                     default: try subDecoder.skip(wireType: subTag.wireType)
                     }

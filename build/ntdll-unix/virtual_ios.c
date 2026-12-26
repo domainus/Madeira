@@ -22444,11 +22444,15 @@ static void ios_x64_note_image( const void *base, const UNICODE_STRING *nt_name 
                                       : "still pool-aliased (MADEIRA_X64_RWX_PLAIN=0)" );
 }
 
+/* A view with any page already behind a pool alias (made before the runtime was mapped) stays on
+ * the pool path whole: plain protection on an aliased page would split it from its RW alias. */
 static int ios_wow_rwx_view_ok( const struct file_view *view )
 {
+    extern int ios_jit_anon_alias_overlaps( void *, size_t, uintptr_t *, uintptr_t * );
+
     if (!is_view_valloc( view )) return 0;
     if (view->protect & (SEC_IMAGE | VPROT_ARM64EC | VPROT_SYSTEM)) return 0;
-    return 1;
+    return !ios_jit_anon_alias_overlaps( view->base, view->size, NULL, NULL );
 }
 
 /* The range is host-page rounded (16 KB) and can run past the end of a guest

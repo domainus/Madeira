@@ -122,6 +122,20 @@ enum LogSummary {
 
     // MARK: Reading
 
+    /// Every rule in `Reader.feed` needs one of these texts in its line, so a line with none of them can only
+    /// move the clock. A new rule adds its text here; tests/host/check-log-summary.py fails if it does not.
+    /// ASCII only: the search compares bytes.
+    static let markers = [
+        "] [flight] ", "Running full Wine sequence", "[win-name] ", "[WineProc] Target exe: ", "[session-log] Steam game ",
+        ":err:process:NtCreateUserProcess ", "[srv-own] new_thread ", ":err:process:NtTerminateProcess ", "[child-end] ",
+        "[dll-missing]", "Unhandled ", "[exec-recover] ", "[redeliv] terminating process", "[dock-start-program] ",
+        "[exit-report] status=", "[frontend] graceful close requested", "[frontend] force close",
+        "[WineProc] the main process exited while", "JIT pool allocation FAILED",
+        "[wow-window] main-process reserve FAILED ", "[wow-window] refused: map too small", "no hole fits a ",
+        "SMALL JIT POOL", "JIT pool: RX=", "[jit-pool] ", "[dock-report] ",
+        "SteamAPI_Init() failed", "client install directory", "No Steam",
+    ]
+
     /// Reads `url` in 1 MB chunks (a log can be larger than is sensible to load at once).
     static func facts(fromFileAt url: URL) -> Facts? {
         guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
@@ -129,12 +143,16 @@ enum LogSummary {
         var reader = Reader()
         var carry = Data()
         var droppingLongLine = false
-        while let chunk = try? handle.read(upToCount: 1 << 20), !chunk.isEmpty {
+        // The pool frees each chunk's buffer; without it they add up to the size of the log.
+        while let chunk = autoreleasepool(invoking: { try? handle.read(upToCount: 1 << 20) }), !chunk.isEmpty {
             carry.append(chunk)
             var start = carry.startIndex
-            while let nl = carry[start...].firstIndex(of: 0x0A) {
-                if !droppingLongLine { reader.feed(String(decoding: carry[start..<nl], as: UTF8.self)) }
+            if droppingLongLine, let nl = carry.firstIndex(of: 0x0A) {
                 droppingLongLine = false
+                start = carry.index(after: nl)
+            }
+            if !droppingLongLine, let nl = carry[start...].lastIndex(of: 0x0A) {
+                carry[start...nl].withUnsafeBytes { feed($0, to: &reader) }
                 start = carry.index(after: nl)
             }
             carry = Data(carry[start...])
@@ -142,6 +160,53 @@ enum LogSummary {
         }
         if !droppingLongLine && !carry.isEmpty { reader.feed(String(decoding: carry, as: UTF8.self)) }
         return reader.facts
+    }
+
+    /// Gives `reader` the lines of `text` (each ends with a newline) that hold a marker, and the time from the
+    /// lines between them. Almost no line of a log holds one, and making a String of every line to look for
+    /// each rule's text took 20 s of CPU for a 32 MB log.
+    private static func feed(_ text: UnsafeRawBufferPointer, to reader: inout Reader) {
+        guard let base = text.baseAddress else { return }
+        func newline(from at: Int) -> Int {
+            memchr(base + at, 0x0A, text.count - at).map { UnsafeRawPointer($0) - base } ?? text.count
+        }
+        func string(_ line: Range<Int>) -> String { String(decoding: text[line], as: UTF8.self) }
+
+        var marked: [Int] = []   // where a marker is, at most one per marker and line
+        for marker in markers {
+            let bytes = Array(marker.utf8)
+            var at = 0
+            while let hit = memmem(base + at, text.count - at, bytes, bytes.count) {
+                marked.append(UnsafeRawPointer(hit) - base)
+                at = newline(from: marked[marked.count - 1])
+            }
+        }
+        marked.sort()
+
+        var maybeTimed: [Range<Int>] = []   // since the last line the reader got
+        func time(_ line: Range<Int>) -> String? {
+            let crlf = text[line.upperBound - 1] == UInt8(ascii: "\r")
+            return timestamp(string(line.lowerBound..<line.upperBound - (crlf ? 1 : 0)))
+        }
+        func moveClock() {
+            if reader.facts.firstTime == nil { reader.facts.firstTime = maybeTimed.lazy.compactMap(time).first }
+            if let last = maybeTimed.reversed().lazy.compactMap(time).first { reader.facts.lastTime = last }
+            maybeTimed.removeAll(keepingCapacity: true)
+        }
+        var next = 0, start = 0
+        while start < text.count {
+            let end = newline(from: start)
+            if next < marked.count, marked[next] < end {
+                moveClock()
+                reader.feed(string(start..<end))
+                while next < marked.count, marked[next] < end { next += 1 }
+            } else if end - start > 10, text[start] == UInt8(ascii: "["),
+                      (UInt8(ascii: "0")...UInt8(ascii: ":")).contains(text[start + 1]) || text[start + 1] >= 0x80 {
+                maybeTimed.append(start..<end)   // 0x80: a clock in the device's own digits
+            }
+            start = end + 1
+        }
+        moveClock()
     }
 
     static func facts<S: Sequence>(lines: S) -> Facts where S.Element: StringProtocol {

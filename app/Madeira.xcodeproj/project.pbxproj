@@ -86,6 +86,7 @@
 		A1000E9B /* WebWindowCore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000E9B /* WebWindowCore.swift */; };
 		A1000F12 /* XboxGames.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000F12 /* XboxGames.swift */; };
 		A1000715 /* DockGameSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000715 /* DockGameSession.swift */; };
+		A1006E06 /* RegistryText.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2006E06 /* RegistryText.swift */; };
 		A1000712 /* VCRedist.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000712 /* VCRedist.swift */; };
 		A1000713 /* CabinetReader.c in Sources */ = {isa = PBXBuildFile; fileRef = A2000713 /* CabinetReader.c */; };
 		A10007A1 /* SettingsPages.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20007A1 /* SettingsPages.swift */; };
@@ -110,7 +111,8 @@
 		A100060E /* SwiftSteam/Install/AppManifestWriter.swift in Sources */ = {isa = PBXBuildFile; fileRef = A200060E /* AppManifestWriter.swift */; };
 		A100060F /* SwiftSteam/chunk_zip.c in Sources */ = {isa = PBXBuildFile; fileRef = A200060F /* chunk_zip.c */; };
 		A1000610 /* SwiftSteam/lzma_shim.c in Sources */ = {isa = PBXBuildFile; fileRef = A2000610 /* lzma_shim.c */; };
-		A1000611 /* SwiftSteam/zstd_edu.c in Sources */ = {isa = PBXBuildFile; fileRef = A2000611 /* zstd_edu.c */; };
+		A1000611 /* SwiftSteam/zstddeclib.c in Sources */ = {isa = PBXBuildFile; fileRef = A2000611 /* zstddeclib.c */; settings = {COMPILER_FLAGS = "-O2 -w"; }; };
+		A1000617 /* SwiftSteam/zstd_shim.c in Sources */ = {isa = PBXBuildFile; fileRef = A2000617 /* zstd_shim.c */; };
 		A1000603 /* SwiftSteam/Core/CMServerList.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000603 /* CMServerList.swift */; };
 		A1000604 /* SwiftSteam/Core/LicenseListBox.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000604 /* LicenseListBox.swift */; };
 		A1000605 /* SwiftSteam/Core/SteamConnection.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000605 /* SteamConnection.swift */; };
@@ -467,6 +469,7 @@
 		A2000E9B /* WebWindowCore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebWindowCore.swift; sourceTree = "<group>"; };
 		A2000F12 /* XboxGames.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "XboxGames.swift"; sourceTree = "<group>"; };
 		A2000715 /* DockGameSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "DockGameSession.swift"; sourceTree = "<group>"; };
+		A2006E06 /* RegistryText.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "RegistryText.swift"; sourceTree = "<group>"; };
 		A2000712 /* VCRedist.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "VCRedist.swift"; sourceTree = "<group>"; };
 		A2000713 /* CabinetReader.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = CabinetReader.c; sourceTree = "<group>"; };
 		A2000714 /* CabinetReader.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = CabinetReader.h; sourceTree = "<group>"; };
@@ -494,10 +497,11 @@
 		A200060E /* AppManifestWriter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SwiftSteam/Install/AppManifestWriter.swift"; sourceTree = "<group>"; };
 		A200060F /* chunk_zip.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = "SwiftSteam/chunk_zip.c"; sourceTree = "<group>"; };
 		A2000610 /* lzma_shim.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = "SwiftSteam/lzma_shim.c"; sourceTree = "<group>"; };
-		A2000611 /* zstd_edu.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = "SwiftSteam/zstd_edu.c"; sourceTree = "<group>"; };
+		A2000611 /* zstddeclib.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = "SwiftSteam/zstddeclib.c"; sourceTree = "<group>"; };
+		A2000617 /* zstd_shim.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = "SwiftSteam/zstd_shim.c"; sourceTree = "<group>"; };
 		A2000612 /* chunk_zip.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "SwiftSteam/chunk_zip.h"; sourceTree = "<group>"; };
 		A2000613 /* lzma_shim.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "SwiftSteam/lzma_shim.h"; sourceTree = "<group>"; };
-		A2000614 /* zstd_edu.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "SwiftSteam/zstd_edu.h"; sourceTree = "<group>"; };
+		A2000614 /* zstd_shim.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "SwiftSteam/zstd_shim.h"; sourceTree = "<group>"; };
 		A2000603 /* CMServerList.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SwiftSteam/Core/CMServerList.swift"; sourceTree = "<group>"; };
 		A2000604 /* LicenseListBox.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SwiftSteam/Core/LicenseListBox.swift"; sourceTree = "<group>"; };
 		A2000605 /* SteamConnection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SwiftSteam/Core/SteamConnection.swift"; sourceTree = "<group>"; };
@@ -901,6 +905,7 @@
 				A2000F12 /* XboxGames.swift */,
 				B2000044 /* MadeiraXodus.h */,
 				A2000715 /* DockGameSession.swift */,
+				A2006E06 /* RegistryText.swift */,
 				A2000712 /* VCRedist.swift */,
 				A2000713 /* CabinetReader.c */,
 				A2000714 /* CabinetReader.h */,
@@ -935,10 +940,11 @@
 				A200060E /* AppManifestWriter.swift */,
 				A200060F /* chunk_zip.c */,
 				A2000610 /* lzma_shim.c */,
-				A2000611 /* zstd_edu.c */,
+				A2000611 /* zstddeclib.c */,
+				A2000617 /* zstd_shim.c */,
 				A2000612 /* chunk_zip.h */,
 				A2000613 /* lzma_shim.h */,
-				A2000614 /* zstd_edu.h */,
+				A2000614 /* zstd_shim.h */,
 				A2000603 /* CMServerList.swift */,
 				A2000604 /* LicenseListBox.swift */,
 				A2000605 /* SteamConnection.swift */,
@@ -1500,6 +1506,7 @@
 				A1000E9B /* WebWindowCore.swift in Sources */,
 				A1000F12 /* XboxGames.swift in Sources */,
 				A1000715 /* DockGameSession.swift in Sources */,
+				A1006E06 /* RegistryText.swift in Sources */,
 				A1000712 /* VCRedist.swift in Sources */,
 				A1000713 /* CabinetReader.c in Sources */,
 				A10007A1 /* SettingsPages.swift in Sources */,
@@ -1531,7 +1538,8 @@
 				A100060E /* SwiftSteam/Install/AppManifestWriter.swift in Sources */,
 				A100060F /* SwiftSteam/chunk_zip.c in Sources */,
 				A1000610 /* SwiftSteam/lzma_shim.c in Sources */,
-				A1000611 /* SwiftSteam/zstd_edu.c in Sources */,
+				A1000611 /* SwiftSteam/zstddeclib.c in Sources */,
+				A1000617 /* SwiftSteam/zstd_shim.c in Sources */,
 				A1000603 /* SwiftSteam/Core/CMServerList.swift in Sources */,
 				A1000604 /* SwiftSteam/Core/LicenseListBox.swift in Sources */,
 				A1000605 /* SwiftSteam/Core/SteamConnection.swift in Sources */,

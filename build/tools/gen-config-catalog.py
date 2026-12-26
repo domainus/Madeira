@@ -520,6 +520,32 @@ OVERLAY = {
                         "draw before it; a buffer bound again with only a new offset is sent as an offset. Every draw "
                         "still runs with exactly the state it set (about half of a Horizon Zero Dawn draw's Metal "
                         "calls were such repeats). 0: every draw sends all of it, as before. Read once per game start."},
+    "compute-open": {"category": "Direct3D 12", "title": "Keep a compute encoder open across resource barriers",
+                "kind": "bool", "default": "1",
+                "note": "Default on. With fence-chain 1 or 5 a barrier between two dispatches no longer ends the Metal "
+                        "encoder: its dispatches already run one after another and see each other's writes. Matters in "
+                        "games with many compute passes. An aliasing barrier still ends it. 0: every barrier does, as "
+                        "before (for telling a regression apart on the device). Read once per game start."},
+    "use-once": {"category": "Direct3D 12", "title": "Declare viewed textures once per encoder, not per draw",
+                "kind": "bool", "default": "1",
+                "note": "Default on. A Metal encoder is told once which textures and root resources its draws may use, "
+                        "and again when a view was created or destroyed since, instead of at every draw. Matters in "
+                        "games with up to 256 viewed textures; above that the lists were not sent already. 0: every "
+                        "draw declares all of them, as before (for telling a regression apart on the device). Read "
+                        "once per game start."},
+    "table-reuse": {"category": "Direct3D 12", "title": "Build shader argument tables only when their contents changed",
+                "kind": "int", "default": "1",
+                "note": "Default 1. A draw, dispatch or ExecuteIndirect record of a DXBC (shader model 5) pipeline binds "
+                        "the tables of the one before it again when the pipeline, the root arguments it reads and every "
+                        "descriptor in them are still the same, instead of building them again. 0: every draw builds "
+                        "them, as before. 2: diagnostic, builds both, logs any difference as [table-reuse] and uses the "
+                        "ones built as before (slower than 0). Read once per game start."},
+    "pso-stage-memo": {"category": "Direct3D 12", "title": "Remember converted shaders while the game runs",
+                "kind": "bool", "default": "1",
+                "note": "Default on. A pipeline whose shaders, root signature, vertex layout and options were converted "
+                        "before in this session takes the finished result from memory (16 MB at most) instead of hashing "
+                        "the shaders byte by byte and reading the shader cache's files again. The files stay as they "
+                        "are. 0: every pipeline goes through the files, as before. Read once per game start."},
     "addr-scan": {"category": "Direct3D 12", "title": "Quicker GPU-address lookups",
                 "kind": "bool", "default": "1",
                 "note": "Default on. Finding the buffer behind a GPU address (every vertex buffer, index buffer and root "
@@ -1773,6 +1799,15 @@ OVERLAY = {
                 "note": "How long a remembered listing is used without checking the directory, while no file was "
                         "created, renamed, linked or deleted through Wine. After that one stat of the directory "
                         "decides whether it is read again. 0 checks it on every lookup. Read once per app run."},
+    # Read by the patched copy of Wine's file.c that build/ntdll-unix/build.sh compiles.
+    "env.MADEIRA_DIRCACHE_ADD": {"category": "Wine core (ntdll)",
+                "title": "Add created files to remembered directory listings",
+                "kind": "bool", "default": "1", "sources": ["build/ntdll-unix/file-dircache-add.patch"],
+                "note": "Kill switch, default 1: a file the game creates is added to the remembered listing of its "
+                        "folder, so that the next create or lookup there does not read the whole folder again (several "
+                        "milliseconds in a folder of 5,000 files). Used only when the file system's own counters show that nothing "
+                        "else changed in the folder; otherwise the folder is read again. 0: read it again after "
+                        "every create, as before. Read once per app run."},
     "env.MADEIRA_SRV_LOG_ALL": {"category": "Wine server", "title": "Every per-descriptor server log line",
                 "kind": "bool", "default": "0",
                 "sources": ["build/wineserver/fd_ios.c", "build/wineserver/request_ios.c"],
@@ -1780,6 +1815,14 @@ OVERLAY = {
                         "opened file or descriptor sent, each a formatted write to the log file on the server thread) "
                         "are written for their first 64 and then every 1000th; a failed send is always written. 1: "
                         "every line, as before. Read at each launch."},
+    # A repeated ClipCursor answered by win32u (build/madeira_clip_shm.h).
+    "env.MADEIRA_CLIP_CLIENT": {"category": "Wine server", "title": "Answer a repeated ClipCursor without the server",
+                "kind": "bool", "default": "1",
+                "sources": ["build/wineserver/queue_ios.c", "build/win32u-unix/input_ios.c"],
+                "note": "On (default): a game that asks for the same cursor rectangle again and again gets its answer "
+                        "from shared memory while that rectangle, the monitors and the cursor inside it are unchanged. "
+                        "0, or env.MADEIRA_CLIP_NOTIFY_ALWAYS = 1: every call goes to the Wine server, as before. "
+                        "Read once per app run."},
     # madeira-bcd: WM_TIMER not starved by WM_PAINT (build/wineserver/queue_ios.c).
     "env.MADEIRA_TIMER_FAIRNESS": {"category": "Wine server", "title": "Timers run while a window keeps repainting",
                 "kind": "bool", "default": "1", "sources": ["build/wineserver/queue_ios.c"],
@@ -1892,6 +1935,15 @@ OVERLAY = {
                 "note": "1: reject D3D11 devices explicitly requested with VIDEO_SUPPORT so Unity can fall back "
                         "to CPU-backed Media Foundation samples. Direct3D rendering still uses Metal. "
                         "0: keep the video device. Unset: follow MADEIRA_MF_CPU_VIDEO (off by default). Set per game."},
+    # DXMT's dynamic buffers read it (dxmt, build/dxmt-patches/0098-dynamic-rename-no-walk.patch).
+    "env.MADEIRA_DYN_BISECT": {"category": "Direct3D 9/10/11 (DXMT)",
+                "title": "Direct3D: rename a dynamic buffer without walking its old copies",
+                "kind": "bool", "default": "1", "sources": ["build/dxmt-patches/0098-dynamic-rename-no-walk.patch"],
+                "note": "On by default. Each time a game replaces the contents of a buffer, DXMT takes a copy the GPU has "
+                        "finished with and frees the surplus. It now finds that surplus by bisection instead of looking "
+                        "at every copy kept, which took milliseconds a frame in games that update one constant buffer "
+                        "for every draw (Dark Souls III). The copies kept, reused and freed are the same. "
+                        "0: look at every copy, as before. Read when the program starts."},
     # DXMT's Direct3D 9 index buffers read it (dxmt, build/dxmt-patches/0001-d3d9-index-range-per-draw.patch).
     "env.MADEIRA_D3D9_INDEX_RANGE": {"category": "Direct3D 9/10/11 (DXMT)",
                 "title": "Direct3D 9: upload only the index bytes a draw reads",

@@ -1322,8 +1322,10 @@ static void madeira_overlay_mfc_sysx64(NSFileManager *fm, NSString *prefix, NSSt
     for (NSString *want in @[@"mfc140.dll", @"mfc140u.dll"]) {
         NSString *dst = [farmDir stringByAppendingPathComponent:want];
         NSString *old = [fm destinationOfSymbolicLinkAtPath:dst error:nil];
-        if (old) [fm removeItemAtPath:dst error:nil];   /* only a link of ours, never a real file */
-        if (off) continue;
+        if (off) {
+            if (old) [fm removeItemAtPath:dst error:nil];   /* only a link of ours, never a real file */
+            continue;
+        }
         NSString *src = nil;
         for (NSString *dir in sources) {
             for (NSString *f in [fm contentsOfDirectoryAtPath:dir error:nil]) {
@@ -1331,7 +1333,13 @@ static void madeira_overlay_mfc_sysx64(NSFileManager *fm, NSString *prefix, NSSt
             }
             if (src) break;
         }
-        if (!src) { absent++; continue; }
+        if (!src) {
+            if (old) [fm removeItemAtPath:dst error:nil];   /* only a link of ours, never a real file */
+            absent++;
+            continue;
+        }
+        if (old && !strcmp(old.fileSystemRepresentation, src.fileSystemRepresentation)) { linked++; continue; }
+        if (old) [fm removeItemAtPath:dst error:nil];   /* only a link of ours, never a real file */
         if ([fm createSymbolicLinkAtPath:dst withDestinationPath:src error:nil]) linked++;
     }
     if (use_arm64ec)
@@ -1880,23 +1888,38 @@ static void madeira_overlay_openal(NSFileManager *fm, NSString *prefix, NSString
  * machine -> directory mapping looks here for the 32-bit ntdll, kernel32 and
  * the rest. Linked for every session once the bundle has the i386 set, so a
  * 64-bit launcher can start a 32-bit child. */
+/* One link of a DLL farm: dst names src afterwards. The bundle path in src changes only
+ * when the app is installed or updated, so a link that already reads src is left alone;
+ * anything else there (a stale or dangling link, another target, a real file or folder)
+ * is replaced. *renewed counts the links written. */
+static BOOL madeira_farm_link(NSFileManager *fm, NSString *dst, NSString *src, int *renewed)
+{
+    const char *want = src.fileSystemRepresentation;
+    char have[PATH_MAX];
+    ssize_t n = readlink(dst.fileSystemRepresentation, have, sizeof(have));
+
+    if (n > 0 && (size_t)n == strlen(want) && !memcmp(have, want, (size_t)n)) return YES;
+    [fm removeItemAtPath:dst error:nil];
+    if (![fm createSymbolicLinkAtPath:dst withDestinationPath:src error:nil]) return NO;
+    (*renewed)++;
+    return YES;
+}
+
 static void madeira_link_syswow64(NSFileManager *fm, NSString *prefix, NSString *bundle)
 {
     NSString *farmDir = [prefix stringByAppendingPathComponent:@"drive_c/windows/syswow64"];
     NSString *source = [bundle stringByAppendingPathComponent:@"i386-windows"];
-    int linked = 0;
+    int linked = 0, renewed = 0;
 
     [fm createDirectoryAtPath:farmDir withIntermediateDirectories:YES attributes:nil error:nil];
     for (NSString *f in [fm contentsOfDirectoryAtPath:source error:nil])
     {
         if ([f hasPrefix:@"."]) continue;
         NSString *dst = [farmDir stringByAppendingPathComponent:f];
-        [fm removeItemAtPath:dst error:nil];  /* self-heal stale links on reinstall */
-        if ([fm createSymbolicLinkAtPath:dst
-                     withDestinationPath:[source stringByAppendingPathComponent:f] error:nil])
+        if (madeira_farm_link(fm, dst, [source stringByAppendingPathComponent:f], &renewed))
             linked++;
     }
-    dprintf(STDERR_FILENO, "[WineProc] Farm syswow64: %d links -> i386-windows\n", linked);
+    dprintf(STDERR_FILENO, "[WineProc] Farm syswow64: %d links -> i386-windows (%d renewed)\n", linked, renewed);
 
     /* i386-farm-check: the build writes i386-windows/.madeira-files.txt (one name per line). Names in it
      * that this install does not have are logged, so an incomplete install shows as itself. Pure logging. */
@@ -4163,7 +4186,7 @@ static void *wine_process_thread(void *arg) {
                     [@"drive_c/windows" stringByAppendingPathComponent:farm]]);
 
             NSArray *dlls = [fm contentsOfDirectoryAtPath:dllSource error:nil];
-            int linked = 0;
+            int linked = 0, renewed = 0;
             // BeamNG.drive's native ARM64 exe imports d3dcompiler_47.dll; the aarch64 farm had none, so
             // system32 kept an arm64ec link and the load failed c000007b. The aarch64 copy is linked only for a
             // native ARM64 target (not WoW64 i386 ones). env.MADEIRA_AARCH64_D3DCOMPILER = 0 (or off/no) leaves
@@ -4194,13 +4217,11 @@ static void *wine_process_thread(void *arg) {
                 }
                 NSString *src = [dllSource stringByAppendingPathComponent:dll];
                 NSString *dst = [sys32Dir stringByAppendingPathComponent:dll];
-                // Remove stale symlinks and re-create (bundle path changes on reinstall)
-                [fm removeItemAtPath:dst error:nil];
-                if ([fm createSymbolicLinkAtPath:dst withDestinationPath:src error:nil])
+                if (madeira_farm_link(fm, dst, src, &renewed))
                     linked++;
             }
             LOG("Symlinked %d DLLs from %{public}s to %{public}s", linked, bundle_subdir, sys32Dir.UTF8String);
-            dprintf(STDERR_FILENO, "[WineProc] Symlinked %d DLLs from %s -> sys32\n", linked, bundle_subdir);
+            dprintf(STDERR_FILENO, "[WineProc] Symlinked %d DLLs from %s -> sys32 (%d renewed)\n", linked, bundle_subdir, renewed);
             madeira_link_wbem(fm, prefix, @"system32", dllSource);
 
             // X3 mixed-mode: also link NON-COLLIDING files from the other
@@ -4255,17 +4276,16 @@ static void *wine_process_thread(void *arg) {
                         [NSString stringWithUTF8String:farms[i].arch]];
                     [fm createDirectoryAtPath:farmDir withIntermediateDirectories:YES attributes:nil error:nil];
                     NSArray *files = [fm contentsOfDirectoryAtPath:archSource error:nil];
-                    int farmLinked = 0;
+                    int farmLinked = 0, farmRenewed = 0;
                     for (NSString *f in files) {
                         if ([f isEqualToString:@"extra-modules"]) continue;   /* extra-modules: own pass below */
                         NSString *dst = [farmDir stringByAppendingPathComponent:f];
-                        [fm removeItemAtPath:dst error:nil];  // self-heal stale links on reinstall
                         NSString *src = [archSource stringByAppendingPathComponent:f];
-                        if ([fm createSymbolicLinkAtPath:dst withDestinationPath:src error:nil])
+                        if (madeira_farm_link(fm, dst, src, &farmRenewed))
                             farmLinked++;
                     }
-                    dprintf(STDERR_FILENO, "[WineProc] Farm %s: %d links -> %s\n",
-                            farms[i].farm, farmLinked, farms[i].arch);
+                    dprintf(STDERR_FILENO, "[WineProc] Farm %s: %d links -> %s (%d renewed)\n",
+                            farms[i].farm, farmLinked, farms[i].arch, farmRenewed);
                 }
             }
 
