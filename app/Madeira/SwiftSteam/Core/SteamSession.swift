@@ -403,15 +403,7 @@ class SteamSession {
         idleDisconnectTask?.cancel()
         idleDisconnectTask = nil
 
-        // Cancel all pending jobs
-        for (_, continuation) in pendingJobs {
-            continuation.resume(throwing: SteamError.disconnected)
-        }
-        pendingJobs.removeAll()
-        for (_, acc) in pendingPICSJobs {
-            acc.continuation.resume(throwing: SteamError.disconnected)
-        }
-        pendingPICSJobs.removeAll()
+        failPendingJobs()
 
         Task {
             await connection.disconnect()
@@ -421,6 +413,17 @@ class SteamSession {
         steamID = 0
         sessionID = 0
         SteamLog.trace("Session disconnected")
+    }
+
+    private func failPendingJobs() {
+        for (_, continuation) in pendingJobs {
+            continuation.resume(throwing: SteamError.disconnected)
+        }
+        pendingJobs.removeAll()
+        for (_, acc) in pendingPICSJobs {
+            acc.continuation.resume(throwing: SteamError.disconnected)
+        }
+        pendingPICSJobs.removeAll()
     }
 
     /// Log off and disconnect. The stored sign-in is left alone: signing out
@@ -809,6 +812,7 @@ class SteamSession {
         let wasAuthenticated = connectionState == .authenticated
         connectionState = .reconnecting
         heartbeatTask?.cancel()
+        failPendingJobs()   // the next connection never answers this one's requests
 
         SteamLog.trace("Connection lost\(error.map { ": \($0.localizedDescription)" } ?? "")")
 

@@ -11,6 +11,9 @@ import Foundation
 /// App metadata parsed from Steam's product info (PICS).
 struct SteamAppInfo {
     let appID: UInt32
+    /// Steam's number for the last change of this product info; 0 when Steam
+    /// gave none or withheld part of the info (SteamLibraryIndex).
+    var changeNumber: UInt32 = 0
     var name: String = ""
     var type: AppType = .game
     var installDir: String = ""
@@ -675,13 +678,17 @@ enum SteamLanguage {
     /// the app's defaults; a game without one follows the setting.
     private static let gameChoicesKey = "steam-game-languages"
 
+    static var gameChoices: [String: String] {
+        UserDefaults.standard.dictionary(forKey: gameChoicesKey) as? [String: String] ?? [:]
+    }
+
     static func gameChoice(_ appID: UInt32) -> String? {
-        let value = (UserDefaults.standard.dictionary(forKey: gameChoicesKey) as? [String: String])?[String(appID)]
+        let value = gameChoices[String(appID)]
         return value.flatMap { code in all.contains { $0.code == code } ? code : nil }
     }
 
     static func chooseForGame(_ appID: UInt32, _ code: String?) {
-        var choices = UserDefaults.standard.dictionary(forKey: gameChoicesKey) as? [String: String] ?? [:]
+        var choices = gameChoices
         choices[String(appID)] = code
         UserDefaults.standard.set(choices, forKey: gameChoicesKey)
         SteamLog.event("[steam-language] app=\(appID) choice=\(code ?? "setting") download=\(download(for: appID))")
