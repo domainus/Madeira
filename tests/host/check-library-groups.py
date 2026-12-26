@@ -55,7 +55,7 @@ require('let items = focusOrder' in page and 'guard group != "platform" else { r
         "controller focus follows the grouped page's order")
 
 # ------------------------------------------------------------------ grouped view
-require('SteamGamesRules.items(installed: steamGames.games' in grouped
+require('LibraryGridSteamItems.items(installed: steamGames.games' in grouped
         and 'LibraryGrouping.Game(entry: entry, position: position)' in grouped,
         'grouped page: the games you added and Steam games together')
 require('guard installed || (enabled && steam.signedIn) else { continue }' in grouped,
