@@ -100,7 +100,7 @@ require('} else if signedIn && !steam.refreshing && groups.notInstalled.isEmpty 
 require('if part != .installed && signedIn && !groups.notInstalled.isEmpty {' in body and 'if showUninstalled {' in body
         and '.accessibilityValue(showUninstalled ? "Shown" : "Hidden")' in body,
         'Not installed: signed in, folds on its own, not with the Steam title')
-require('let items = SteamGamesRules.items(installed: model.games, owned: owned, search: search)' in body and
+require('let items = LibraryGridSteamItems.items(installed: model.games, owned: owned, search: search)' in body and
         'SteamGamesRules.groups(items, downloading: Set(steam.downloads.keys))' in body and
         'SteamGamesRules.sorted(groups.installed, by: sort, recorded: recorded)' in body,
         "Steam: the search, the groups and the library's Sort by apply")

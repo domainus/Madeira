@@ -217,9 +217,10 @@ design does, and what to check on device.
 - **Data changing mid-zoom** (sign-in, refresh, download progress, playtime
   arriving): the SwiftUI wrapper hands the host a builder; the host builds the
   page only when it applies an update, and an update during a zoom is applied
-  after the landing. Note: the ORIGINAL page rebuilds its Steam groups in
-  `SteamGamesSection.body` on every download-progress tick (O(n log n) at 5k);
-  the new page does the same work per applied update. *Check:* pinch while a
+  after the landing. Download progress is not a page update: a tick draws only
+  what shows it (`SteamDownloadMeter`), here the download's own card
+  (`downloadProgressed`), and both pages sort the Steam games once per change of
+  the games (`LibraryGridSteamItems`). *Check:* pinch while a
   download runs and while pull-to-refresh loads; scroll smoothness with a
   download running at 5k games.
 

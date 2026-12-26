@@ -165,17 +165,23 @@ enum LibraryGridStore: String, CaseIterable {
     @Published var jastSignIn = false
 }
 
-/// SteamGamesRules.items over the account's whole library, computed once per change of its inputs. A page build asks for it up
-/// to five times, at thousands of games its sort is the build's whole cost, and a landing's size write re-renders the page.
-/// Array equality is a buffer identity check when nothing changed.
+/// SteamGamesRules.items over the account's whole library, sorted once per change of its inputs, for both library pages. A page
+/// build asks for it up to nine times, and at thousands of games its sort is the build's whole cost. A search keeps the sorted
+/// order, so it only filters. Array equality is a buffer identity check when nothing changed.
 @MainActor enum LibraryGridSteamItems {
-    private static var memo: [String: (installed: [DockGame], owned: [SteamOwnedGame], items: [SteamGamesRules.Item])] = [:]
+    private static var all: (installed: [DockGame], owned: [SteamOwnedGame], items: [SteamGamesRules.Item])?
+    private static var found: (text: String, items: [SteamGamesRules.Item])?
 
     static func items(installed: [DockGame], owned: [SteamOwnedGame], search: String) -> [SteamGamesRules.Item] {
-        if let kept = memo[search], kept.installed == installed, kept.owned == owned { return kept.items }
-        let items = SteamGamesRules.items(installed: installed, owned: owned, search: search)
-        if memo.count >= 4 { memo = [:] }   // the empty search and the one typed
-        memo[search] = (installed, owned, items)
+        let kept: [SteamGamesRules.Item]
+        if let all, all.installed == installed, all.owned == owned { kept = all.items }
+        else { kept = SteamGamesRules.items(installed: installed, owned: owned, search: ""); found = nil }
+        all = (installed, owned, kept)
+        let text = search.trimmingCharacters(in: .whitespaces)
+        if text.isEmpty { return kept }
+        if let found, found.text == text { return found.items }
+        let items = kept.filter { $0.name.localizedCaseInsensitiveContains(text) }
+        found = (text, items)
         return items
     }
 

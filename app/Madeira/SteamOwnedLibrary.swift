@@ -7,6 +7,7 @@
 // see docs/STEAM_SIGNIN.md, "Provenance"); the integration with sign-in,
 // Madeira Dock and the library is 125hz's.
 
+import Combine
 import CryptoKit
 import Foundation
 import UIKit
@@ -287,6 +288,11 @@ struct SteamPlaytime: Codable, Equatable, Sendable {
 
 // MARK: - Model
 
+/// One download's progress. It moves four times a second, so it is an object of its own and only what draws it redraws.
+final class SteamDownloadMeter: ObservableObject {
+    @Published fileprivate(set) var progress = SteamDownloadProgress()
+}
+
 @MainActor
 final class SteamOwnedLibrary: ObservableObject {
     static let shared = SteamOwnedLibrary()
@@ -314,9 +320,15 @@ final class SteamOwnedLibrary: ObservableObject {
     struct Download: Equatable {
         enum State: Equatable { case queued, active, paused, failed(String) }
         var state: State
-        var progress = SteamDownloadProgress()
+        let meter = SteamDownloadMeter()
+        /// The progress now. A view that shows it observes the meter (SteamProgressReader).
+        var progress: SteamDownloadProgress { meter.progress }
+        static func == (a: Self, b: Self) -> Bool { a.state == b.state && a.meter === b.meter }
     }
+    /// Changes with a download's state, not with its progress: the whole library page observes it.
     @Published private(set) var downloads: [Int: Download] = [:]
+    /// The game whose progress moved, for the zoomable grid's UIKit cards (LibraryGridHost.swift).
+    let progressMoved = PassthroughSubject<Int, Never>()
     private var queue: [Int] = []
     private var active: (id: Int, task: Task<Void, Never>)?
     /// A game session runs: downloads wait, and the Steam connection stays closed.
@@ -1480,7 +1492,7 @@ final class SteamOwnedLibrary: ObservableObject {
                 let licensed = try? await self?.fetcher.ownedDepotIDs()
                 return licensed.map { $0.union(dlcDepots) } ?? (dlcDepots.isEmpty ? nil : dlcDepots)
             }) { [weak self] progress in
-                self?.downloads[appID]?.progress = progress
+                if let self, let meter = self.downloads[appID]?.meter { meter.progress = progress; self.progressMoved.send(appID) }
                 SteamDownloadBackground.shared.progress(progress)
             }
             downloads[appID] = nil

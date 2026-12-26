@@ -81,6 +81,7 @@ final class LibraryGridHostController: UIViewController, UICollectionViewDelegat
     var zoomCellStorage: LibraryGridZoomCellCache?
     private var pending = false
     private var coverUpdates: AnyCancellable?
+    private var progressUpdates: AnyCancellable?
     private var glowModeObserver: NSObjectProtocol?
     private(set) var applyCount = 0
     private let refresh = UIRefreshControl()
@@ -163,6 +164,7 @@ final class LibraryGridHostController: UIViewController, UICollectionViewDelegat
                 if let key = cell.coverSourceKey, keys.contains(key) { cell.refreshCover() }
             }
         }
+        progressUpdates = SteamOwnedLibrary.shared.progressMoved.sink { [weak self] in self?.downloadProgressed($0) }
         // Dynamic Type: the trait (the system setting, and any override above the page).
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (self: Self, _: UITraitCollection) in
             self.contentSizeChanged()
@@ -402,6 +404,25 @@ final class LibraryGridHostController: UIViewController, UICollectionViewDelegat
         if applyCount == 1 { LibraryCardLabel.warmGlyphs(fonts: fonts) }
     }
 
+
+    /// A Steam download's progress moved: only its card is drawn again. Its label keeps its height (LibraryCardLabel.heightKey), so
+    /// nothing else on the page moves. A download's state is a change of the page (`apply`), which also makes a new download's label.
+    private func downloadProgressed(_ appID: Int) {
+        let card = LibraryGridCard.steam(appID)
+        guard var label = labels[card], label.status != nil, let index = indexOf[.card(card)],
+              let badge = SteamOwnedLibrary.shared.downloads[appID]?.badge else { return }
+        // The zoom draws its own copies of the cards: the whole page is applied when it ends.
+        if zoom != nil || zoomStart.bridge != nil { appliedOther = -1; pending = true; return }
+        if label.status != badge {
+            label.status = badge
+            labels[card] = label
+            modelDidChange()   // a prepared zoom has the old text
+            schedulePrefetch()
+        }
+        if let cell = collectionView.cellForItem(at: IndexPath(item: index, section: 0)) as? LibraryGridCardCell {
+            cell.configure(card: card, content: page.content(for: card, label: label, focused: props?.focused), work: page.work(for: card))
+        }
+    }
 
     // MARK: Rotation
 
