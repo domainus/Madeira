@@ -115,8 +115,9 @@ GCCollectionMode.Optimized, ...)` returns without collecting, as .NET allows.
 Mono ran a full blocking collection for every such call, and Terraria makes
 one per frame (85-150 ms each, ~8 FPS).
 
-Unity games load their own `mono-2.0-bdwgc.dll`, not through mscoree, and are
-not matched. The switches are in section 8.
+Unity games load their own `mono-2.0-bdwgc.dll` (or an older `mono.dll`), not
+through mscoree. Only the second setting, plain RWX memory, turns on for them in
+ntdll; `[wow-rwx]` names the runtime that matched. The switches are in section 8.
 
 ## 3. Launch path (`app/Madeira/WineProcessBridge.m`)
 
@@ -282,7 +283,7 @@ the switch is only consulted for a WoW64 process, window or thread.
 | `MADEIRA_WOW_SYSCALL_SWEEP` | on | FEX WOW64 | Let the code-buffer sweeper move threads parked in a system call |
 | `MADEIRA_D3D9` | unset (emulated) | i386 `d3d9.dll` | `native`: the D3D9 shim uses the native ARM64 frontend; `wined3d`: Wine's d3d9 on wined3d/OpenGL replaces DXMT's for 32- and 64-bit programs. Also set by the `d3d9` key of `madeira.cfg` |
 | `MADEIRA_D3D9_X64` | on | x64 `d3d9.dll` | `0`: Direct3D 9 creation fails for x64 programs, as it did with Wine's wined3d frontend |
-| `MADEIRA_WOW_RWX_PLAIN` | unset (automatic) | 32-bit | Anonymous RWX memory in a window is plain read/write to the host once Wine Mono's `libmono-2.0-x86.dll` is mapped there; 1: in every window, 0: never (stores go through the JIT pool's alias, as before; also keeps FEX's Mono bridge off) |
+| `MADEIRA_WOW_RWX_PLAIN` | unset (automatic) | 32-bit | Anonymous RWX memory in a window is plain read/write to the host once a Mono runtime is mapped there (Wine Mono's `libmono-2.0-x86.dll`, Unity's `mono-2.0-bdwgc.dll` or `mono.dll`); 1: in every window, 0: never (stores go through the JIT pool's alias, as before; also keeps FEX's Mono bridge off) |
 | `MADEIRA_WINEMONO_BRIDGE` | automatic for `libmono-2.0-x86.dll` | FEX WOW64 | FEX's Mono backpatcher bridge (ml712) and, once it finds the backpatcher, SMC detection off for the process (ml1280); 0 keeps both off. The 64-bit runtime still needs 1 |
 | `MADEIRA_MONO_DEFAULTS` | on | Wine Mono | mscoree sets `MONO_THREADS_SUSPEND=coop` and adds `keep-delegates` to `MONO_DEBUG` before Mono loads; values already set win; 0 sets nothing |
 
