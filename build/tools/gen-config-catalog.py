@@ -258,6 +258,9 @@ OVERLAY = {
     # (jast-store) app/Madeira/JASTLibrary.swift.
     "env.MADEIRA_JAST": {"category": "App & front end", "title": "JAST USA: sign-in, library and downloads", "kind": "bool", "default": "1",
                 "note": "Default on. JAST USA in Stores and Settings: sign in with your JAST USA account, browse purchased Windows games, and install them into C:\\JAST. Installed games start without a sign-in. 0: hides JAST USA; installed files stay."},
+    # (steamgriddb-artwork) app/Madeira/SteamGridDBAPI.swift.
+    "env.MADEIRA_STEAMGRIDDB": {"category": "App & front end", "title": "SteamGridDB custom artwork", "kind": "bool", "default": "1",
+                "note": "Default on. Browse and set custom covers, wide hero banners, and transparent title logos from SteamGridDB using your own personal API key stored in this device's Keychain. 0: hides SteamGridDB in Settings and game details; downloaded artwork stays."},
     # (iroh-sync) app/Madeira/IrohSync.swift.
     "env.MADEIRA_IROH_SYNC": {"category": "App & front end", "title": "Peer-to-peer save sync (iroh / Unifideck)", "kind": "bool", "default": "0",
                 "note": "Unifideck-compatible iroh P2P save sync (Settings › Saves and backups)."},

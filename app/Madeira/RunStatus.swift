@@ -1043,7 +1043,7 @@ struct StockArtBackdrop: View {
                                                .init(color: .black, location: 1)],
                                        startPoint: .top, endPoint: .bottom)
                     }
-                    .id(entry.id)
+                    .id("\(entry.id.uuidString)-\(entry.heroFile ?? "")-\(entry.coverFile ?? "")")
                     .transition(reduceMotion ? .identity : .opacity)
             }
         }
@@ -1100,8 +1100,10 @@ struct StockArtHeader: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             VStack(alignment: .leading, spacing: 4) {
-                Text(game.entry.title).font(.title.bold()).lineLimit(2).minimumScaleFactor(0.7)
-                    .accessibilityAddTraits(.isHeader)
+                LibraryLogoView(entry: game.entry, maxHeight: 60, maxWidth: 260) {
+                    Text(game.entry.title).font(.title.bold()).lineLimit(2).minimumScaleFactor(0.7)
+                        .accessibilityAddTraits(.isHeader)
+                }
                 Text(game.note).font(.subheadline).foregroundStyle(.white.opacity(0.85)).lineLimit(1)
             }
             .foregroundStyle(.white)

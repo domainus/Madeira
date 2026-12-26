@@ -218,6 +218,7 @@ struct FluxSettingsRoot<Classic: View>: View {
     @State private var picked: SettingsPages.Page?
     @ObservedObject private var irohSetting = IrohSyncSetting.shared
     @ObservedObject private var irohSync = IrohSync.shared
+    @ObservedObject private var sgdb = SteamGridDBSettings.shared
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
@@ -255,9 +256,15 @@ struct FluxSettingsRoot<Classic: View>: View {
                 if !pages.isEmpty {
                     if let name = group.0 { FluxRailHeader(title: L(name)) }
                     ForEach(pages, id: \.self) { page in
-                        let badgeValue: String? = page == .saves && irohSetting.on
-                            ? (irohSync.isPaired ? L("Paired") : L("Sync On"))
-                            : nil
+                        let badgeValue: String? = {
+                            if page == .saves && irohSetting.on {
+                                return irohSync.isPaired ? L("Paired") : L("Sync On")
+                            }
+                            if page == .steamGridDB {
+                                return sgdb.hasKey ? L("Connected") : L("Add API Key")
+                            }
+                            return nil
+                        }()
                         FluxRailRow(id: "fx-set-" + page.key, title: L(page.title), value: badgeValue, picked: shown == page, action: { picked = page }) {
                             NewLookBadge(symbol: page.symbol, color: page.color)
                         }
@@ -286,17 +293,18 @@ struct FluxSettingsRoot<Classic: View>: View {
 /// and again only when the cover changes (`revision`): the page itself redraws at every switch.
 struct FluxGameBackdrop: View {
     let entry: LibraryEntry
-    /// Goes up when the game's cover file is replaced (its name stays the same).
+    /// Goes up when the game's cover or hero file is replaced.
     var revision = 0
-    @State private var cover: UIImage?
+    @State private var backdropImage: UIImage?
+    @State private var isCustomHero = false
     var body: some View {
         let base = Color(uiColor: .systemGroupedBackground)
         ZStack {
             base
             GeometryReader { geo in
                 Group {
-                    if let cover {
-                        Image(uiImage: cover).resizable().scaledToFill()
+                    if let backdropImage {
+                        Image(uiImage: backdropImage).resizable().scaledToFill()
                     } else if entry.coverFile == nil, let id = entry.steamID ?? entry.steamAppID {
                         AsyncImage(url: SteamCatalog.hero(id)) { image in
                             image.resizable().scaledToFill()
@@ -305,19 +313,36 @@ struct FluxGameBackdrop: View {
                 }
                 .frame(width: geo.size.width, height: geo.size.height).clipped()
             }
-            .blur(radius: 30)
-            base.opacity(0.72)
+            .blur(radius: isCustomHero ? 14 : 30)
+            base.opacity(isCustomHero ? 0.66 : 0.72)
         }
         .clipped()
         .ignoresSafeArea()
         .allowsHitTesting(false)
         .accessibilityHidden(true)
-        .task(id: (entry.coverFile ?? "") + "#\(revision)") {
-            guard let name = entry.coverFile else { cover = nil; return }
-            let path = LibraryModel.documents
-                .appendingPathComponent("madeira-art/" + URL(fileURLWithPath: name).lastPathComponent).path
-            let image = await Task.detached(priority: .userInitiated) { UIImage(contentsOfFile: path) }.value
-            if !Task.isCancelled { cover = image }
+        .task(id: (entry.heroFile ?? "") + "|" + (entry.coverFile ?? "") + "#\(revision)") {
+            let heroName = entry.heroFile
+            let coverName = entry.coverFile
+            guard heroName != nil || coverName != nil else {
+                backdropImage = nil
+                isCustomHero = false
+                return
+            }
+            let result = await Task.detached(priority: .userInitiated) { () -> (UIImage?, Bool) in
+                if let heroName,
+                   let img = UIImage(contentsOfFile: LibraryModel.artFileURL(named: heroName).path) {
+                    return (img, true)
+                }
+                if let coverName,
+                   let img = UIImage(contentsOfFile: LibraryModel.artFileURL(named: coverName).path) {
+                    return (img, false)
+                }
+                return (nil, false)
+            }.value
+            if !Task.isCancelled {
+                backdropImage = result.0
+                isCustomHero = result.1
+            }
         }
     }
 }

@@ -24,10 +24,14 @@ enum FluxLook {
     static let allowed = MadeiraConfig.flag("MADEIRA_FLUX_LOOK")
     /// The rail's cover width: an iPhone, and a wide screen (an iPad).
     static func railWidth(wide: Bool) -> CGFloat { wide ? 92 : 62 }
-    /// The game's wide art from Steam exists (LibraryArtwork's backdrop); another game shows
-    /// its cover blurred behind (NewLookBanner's rule).
+    /// The game's wide art exists (a custom SteamGridDB hero file or Steam's hero backdrop);
+    /// another game shows its cover blurred behind (NewLookBanner's rule).
     static func hasHero(_ entry: LibraryEntry) -> Bool {
-        entry.coverFile == nil && (entry.steamID ?? entry.steamAppID) != nil
+        if let hero = entry.heroFile,
+           FileManager.default.fileExists(atPath: LibraryModel.artFileURL(named: hero).path) {
+            return true
+        }
+        return entry.coverFile == nil && (entry.steamID ?? entry.steamAppID) != nil
     }
 }
 
@@ -161,7 +165,7 @@ struct FluxHomePage: View {
             background
             LibraryArtwork(entry: game.entry, backdrop: true)
                 .blur(radius: FluxLook.hasHero(game.entry) ? 0 : 30)
-                .id(game.id)
+                .id("\(game.id)-\(game.entry.heroFile ?? "")-\(game.entry.coverFile ?? "")")
                 .transition(.opacity)
             LinearGradient(colors: [background.opacity(0.92), background.opacity(0.55), .clear],
                            startPoint: .leading, endPoint: .trailing)
@@ -232,8 +236,10 @@ struct FluxHomePage: View {
     private func info(_ game: LibraryReadyGame, wide: Bool) -> some View {
         VStack(alignment: .leading, spacing: wide ? 16 : 12) {
             VStack(alignment: .leading, spacing: 4) {
-                Text(game.entry.title).font(wide ? .largeTitle.weight(.heavy) : .title.bold())
-                    .lineLimit(2).minimumScaleFactor(0.6)
+                LibraryLogoView(entry: game.entry, maxHeight: wide ? 92 : 68, maxWidth: wide ? 420 : 280) {
+                    Text(game.entry.title).font(wide ? .largeTitle.weight(.heavy) : .title.bold())
+                        .lineLimit(2).minimumScaleFactor(0.6)
+                }
                 Text(game.note).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
             }
             .accessibilityElement(children: .combine)

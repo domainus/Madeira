@@ -60,7 +60,7 @@ struct GameSetup {
     /// Entry fields that name this device's copy of the game, its history or its
     /// store, or that GameProfiles and LibraryPrefs now keep (config, avx, reportNVIDIA).
     static let localKeys: Set<String> = [
-        "id", "title", "relativePath", "bits", "coverFile", "steamID", "lastPlayed", "graphicsAPI",
+        "id", "title", "relativePath", "bits", "coverFile", "heroFile", "logoFile", "steamID", "lastPlayed", "graphicsAPI",
         "folderBytes", "metadataChecked", "metadataRevision", "desktop", "steamAppID",
         "steamMetadataInstall", "gogProductID", "itchGameID", "epicAppName", "eaOfferID", "xboxProductID", "amazonProductID",
         "dlsiteWorkID", "jastGameID",
