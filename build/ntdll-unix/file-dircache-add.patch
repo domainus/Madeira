@@ -1,0 +1,353 @@
+ntdll/unix/file.c: add a file Wine creates to its directory's cached listing
+
+build/ntdll-unix/build.sh applies this to a copy of wine/dlls/ntdll/unix/file.c;
+the wine submodule does not change. When its pin moves, rebase the patch.
+
+Every create changes the directory's mtime, so the next create or lookup of a
+missing name in it read the whole directory again. The created name is now added
+to the listing, and the listing is kept when the directory's generation count
+and entry count (getattrlist) went up by exactly the files added. If not, or on
+a file system without these counts, the directory is read as before.
+MADEIRA_DIRCACHE_ADD=0 turns it off. Checked by tests/host/check-dircache.py.
+
+--- a/dlls/ntdll/unix/file.c
++++ b/dlls/ntdll/unix/file.c
+@@ -1507,7 +1507,17 @@
+  * lookups from the root (absolute paths) are cached; a directory that cannot
+  * be listed falls back to the scan. MADEIRA_DIRCACHE=0 turns it off;
+  * MADEIRA_DIRCACHE_TTL_MS sets the trust window (default 1000, 0 checks the
+- * directory on every lookup). */
++ * directory on every lookup).
++ *
++ * A file created through Wine is added to the listing (dircache_created), so
++ * that the next lookup does not read the whole directory again for a name we
++ * know. The listing is kept only when the file system's own counters say that
++ * these creates are all that happened: APFS raises a directory's generation
++ * count by one for every create, delete, rename and link in it, whoever does
++ * it, and reports its number of entries. Any other difference, or a file
++ * system without the counters, reads the directory again. A listing kept this
++ * way is also read again once the trust window has passed since it was last
++ * read or seen unchanged. MADEIRA_DIRCACHE_ADD=0 reads it after every create. */
+ 
+ #define DIRCACHE_BUCKETS   2048
+ #define DIRCACHE_MAX_DIRS  8192        /* the whole cache is dropped past these */
+@@ -1534,11 +1544,30 @@
+     unsigned int          gen;       /* dircache_gen when last checked */
+     ULONGLONG             checked;   /* monotonic ms when last checked */
+     BOOL                  unlisted;  /* opendir failed: let the scan answer */
++    BOOL                  kept;      /* has names added since it was read: checked stays as it was */
++    BOOL                  counted;   /* generation and entries are known */
++    unsigned int          serial;    /* of this reading of the directory */
++    unsigned int          generation;  /* the directory's counters when it was read or last kept */
++    unsigned int          entries;
++    unsigned int          added;     /* names added since then */
+     unsigned int          count;
++    unsigned int          cap, wcap, ucap, wused, uused;
+     struct dircache_name *names;
+     WCHAR                *wbuf;
+     char                 *ubuf;
+ };
++
++/* What getattrlist() returns for dircache_counters(), in its order. */
++struct dircache_counters
++{
++    u_int32_t       size;
++    attribute_set_t returned;
++    dev_t           dev;
++    struct timespec mtime;
++    u_int32_t       generation;
++    u_int64_t       ino;
++    u_int32_t       entries;
++} __attribute__((packed, aligned(4)));
+ 
+ /* Locked with pthread_mutex_lock, not mutex_lock: every pseudo-process shares
+  * this cache, and one that exits sets the global process_exiting, which turns
+@@ -1548,11 +1577,13 @@
+ static struct dircache_dir *dircache_table[DIRCACHE_BUCKETS];
+ static unsigned int dircache_dirs, dircache_names;
+ static volatile unsigned int dircache_gen;
++static unsigned int dircache_serial;
+ static int dircache_on = -1;
++static BOOL dircache_add_on = TRUE;
+ static ULONGLONG dircache_ttl_ms = 1000;
+ static struct
+ {
+-    unsigned int lookups, found, absent, fallback, checks, reads, flushes;
++    unsigned int lookups, found, absent, fallback, checks, reads, kept, flushes;
+     ULONGLONG last_report;
+ } dircache_stats;
+ 
+@@ -1569,10 +1600,14 @@
+     {
+         const char *v = getenv( "MADEIRA_DIRCACHE" );
+         const char *ttl = getenv( "MADEIRA_DIRCACHE_TTL_MS" );
++        const char *add = getenv( "MADEIRA_DIRCACHE_ADD" );
+         if (ttl && *ttl) dircache_ttl_ms = strtoul( ttl, NULL, 10 );
++        dircache_add_on = !(add && add[0] == '0' && !add[1]);
+         dircache_on = !(v && v[0] == '0' && !v[1]);
+-        ERR( "[dircache] %s, trust window %u ms (MADEIRA_DIRCACHE=0 disables)\n",
+-             dircache_on ? "on" : "off", (unsigned int)dircache_ttl_ms );
++        ERR( "[dircache] %s, trust window %u ms (MADEIRA_DIRCACHE=0 disables), %s\n",
++             dircache_on ? "on" : "off", (unsigned int)dircache_ttl_ms,
++             dircache_add_on ? "created files are added (MADEIRA_DIRCACHE_ADD=0 reads again)"
++                             : "read again after every create" );
+     }
+     return dircache_on;
+ }
+@@ -1647,6 +1682,7 @@
+ {
+     struct dircache_dir **p = &dircache_table[dir->path_hash % DIRCACHE_BUCKETS];
+ 
++    dir->serial = ++dircache_serial;
+     for (; *p; p = &(*p)->next)
+     {
+         struct dircache_dir *old = *p;
+@@ -1677,6 +1713,23 @@
+            dir->mtime.tv_nsec == st->st_mtimespec.tv_nsec;
+ }
+ 
++/* The directory's counters, from path or from fd when path is NULL. FALSE when
++ * the file system does not have them. */
++static BOOL dircache_counters( const char *path, int fd, struct dircache_counters *c )
++{
++    struct attrlist attr = { ATTR_BIT_MAP_COUNT };
++    unsigned int want = ATTR_CMN_DEVID | ATTR_CMN_MODTIME | ATTR_CMN_GEN_COUNT | ATTR_CMN_FILEID;
++    int ret;
++
++    attr.commonattr = ATTR_CMN_RETURNED_ATTRS | want;
++    attr.dirattr = ATTR_DIR_ENTRYCOUNT;
++    ret = path ? getattrlist( path, &attr, c, sizeof(*c), FSOPT_ATTR_CMN_EXTENDED )
++               : fgetattrlist( fd, &attr, c, sizeof(*c), FSOPT_ATTR_CMN_EXTENDED );
++    /* attributes that are not returned are left out, so the rest would be misplaced */
++    return !ret && c->size == sizeof(*c) && (c->returned.commonattr & want) == want &&
++           (c->returned.dirattr & ATTR_DIR_ENTRYCOUNT) && c->generation;
++}
++
+ /* Reads a directory into a new entry, or one marked unlisted when it cannot be
+  * read; NULL when out of memory. */
+ static struct dircache_dir *dircache_read( const char *path, unsigned int len, unsigned int hash,
+@@ -1687,6 +1740,7 @@
+     struct dirent *de;
+     struct stat dst;
+     unsigned int cap = 64, wcap = 1024, ucap = 1024, wused = 0, uused = 0;
++    struct dircache_counters before, after;
+     DIR *d;
+ 
+     if (!(dir = calloc( 1, sizeof(*dir) ))) return NULL;
+@@ -1717,6 +1771,7 @@
+         dir->ino = dst.st_ino;
+         dir->mtime = dst.st_mtimespec;
+     }
++    if (dircache_add_on) dir->counted = dircache_counters( NULL, dirfd( d ), &before );
+     dir->names = malloc( cap * sizeof(*dir->names) );
+     dir->wbuf = malloc( wcap * sizeof(WCHAR) );
+     dir->ubuf = malloc( ucap );
+@@ -1771,6 +1826,22 @@
+         wused += ret;
+         uused += ulen;
+     }
++    dir->cap = cap;
++    dir->wcap = wcap;
++    dir->ucap = ucap;
++    dir->wused = wused;
++    dir->uused = uused;
++    if (dir->counted)
++    {
++        /* names can only be added to a listing nothing changed under */
++        dir->counted = !dir->unlisted && dircache_counters( NULL, dirfd( d ), &after ) &&
++                       before.generation == after.generation && before.entries == after.entries &&
++                       after.ino == dir->ino && !memcmp( &after.mtime, &dir->mtime, sizeof(dir->mtime) );
++        dir->generation = after.generation;
++        dir->entries = after.entries;
++        /* reading a large directory takes a while; it was still right at the end */
++        if (dir->counted) dir->checked = dircache_now_ms();
++    }
+     closedir( d );
+     return dir;
+ 
+@@ -1797,6 +1868,95 @@
+         return 1;
+     }
+     return 0;
++}
++
++/* caller holds dircache_mutex; FALSE when the name does not fit */
++static BOOL dircache_append( struct dircache_dir *dir, const WCHAR *name, unsigned int wlen,
++                             const char *unix_name, unsigned int ulen )
++{
++    struct dircache_name *n;
++    void *p;
++
++    if (dir->count >= DIRCACHE_MAX_DIR_NAMES || dircache_names >= DIRCACHE_MAX_NAMES) return FALSE;
++    if (dir->count == dir->cap)
++    {
++        if (!(p = realloc( dir->names, dir->cap * 2 * sizeof(*dir->names) ))) return FALSE;
++        dir->names = p;
++        dir->cap *= 2;
++    }
++    if (dir->wused + wlen > dir->wcap)
++    {
++        if (!(p = realloc( dir->wbuf, dir->wcap * 2 * sizeof(WCHAR) ))) return FALSE;
++        dir->wbuf = p;
++        dir->wcap *= 2;
++    }
++    if (dir->uused + ulen > dir->ucap)
++    {
++        if (!(p = realloc( dir->ubuf, dir->ucap * 2 ))) return FALSE;
++        dir->ubuf = p;
++        dir->ucap *= 2;
++    }
++    n = &dir->names[dir->count++];
++    n->hash = dircache_hash_name( name, wlen );
++    n->wlen = wlen;
++    n->woff = dir->wused;
++    n->uoff = dir->uused;
++    memcpy( dir->wbuf + dir->wused, name, wlen * sizeof(WCHAR) );
++    memcpy( dir->ubuf + dir->uused, unix_name, ulen );
++    dir->wused += wlen;
++    dir->uused += ulen;
++    dircache_names++;
++    return TRUE;
++}
++
++/* caller holds dircache_mutex: the listing of path[0..len) if name can be added to it */
++static struct dircache_dir *dircache_can_add( const char *path, unsigned int len, unsigned int hash,
++                                              const WCHAR *name, int wlen )
++{
++    char found[MAX_DIR_ENTRY_LEN * 3 + 1];
++    struct dircache_dir *dir = dircache_get( path, len, hash );
++    return dir && dir->counted && !dircache_match( dir, name, wlen, found ) ? dir : NULL;
++}
++
++/* Wine opened path with a disposition that may have created it. The name is
++ * added to its directory's listing if it was not there; whether the listing can
++ * be used is decided by the next lookup (dircache_find). */
++static void dircache_created( const char *path )
++{
++    const char *leaf = strrchr( path, '/' );
++    struct attrlist attr = { ATTR_BIT_MAP_COUNT };
++    struct { u_int32_t size; attrreference_t ref; char name[MAX_DIR_ENTRY_LEN * 3 + 1]; } disk;
++    WCHAR name[MAX_DIR_ENTRY_LEN];
++    unsigned int len, ulen, hash;
++    struct dircache_dir *dir;
++    int wlen;
++
++    dircache_changed();
++    if (!dircache_add_on || path[0] != '/' || !leaf || leaf == path) return;
++    len = leaf++ - path;
++    ulen = strlen( leaf ) + 1;
++    if (ulen < 2 || ulen > MAX_DIR_ENTRY_LEN) return;
++    if ((wlen = ntdll_umbstowcs( leaf, ulen - 1, name, MAX_DIR_ENTRY_LEN )) <= 0) return;
++    hash = dircache_hash_path( path, len );
++
++    pthread_mutex_lock( &dircache_mutex );
++    dir = dircache_can_add( path, len, hash, name, wlen );
++    pthread_mutex_unlock( &dircache_mutex );
++    if (!dir) return;
++
++    /* the name must be on disk as it was asked for: a volume that ignores case may have
++     * opened another writer's file, and HFS+ stores accents in its own form */
++    attr.commonattr = ATTR_CMN_NAME;
++    if (getattrlist( path, &attr, &disk, sizeof(disk), FSOPT_NOFOLLOW ) ||
++        strcmp( (char *)&disk.ref + disk.ref.attr_dataoffset, leaf )) return;
++
++    pthread_mutex_lock( &dircache_mutex );
++    if ((dir = dircache_can_add( path, len, hash, name, wlen )))
++    {
++        if (dircache_append( dir, name, wlen, leaf, ulen )) dir->added++;
++        else dir->counted = FALSE;
++    }
++    pthread_mutex_unlock( &dircache_mutex );
+ }
+ 
+ /* caller holds dircache_mutex */
+@@ -1814,10 +1974,10 @@
+     if (now - dircache_stats.last_report < 10000) return;
+     dircache_stats.last_report = now;
+     ERR( "[dircache] lookups %u: found %u, absent %u, scanned %u | dir checks %u, reads %u, "
+-         "flushes %u | %u dirs, %u names\n",
++         "kept %u, flushes %u | %u dirs, %u names\n",
+          dircache_stats.lookups, dircache_stats.found, dircache_stats.absent,
+          dircache_stats.fallback, dircache_stats.checks, dircache_stats.reads,
+-         dircache_stats.flushes, dircache_dirs, dircache_names );
++         dircache_stats.kept, dircache_stats.flushes, dircache_dirs, dircache_names );
+ }
+ 
+ /* Looks name up in the directory dir[0..len), which must be an absolute path.
+@@ -1826,6 +1986,8 @@
+ static int dircache_find( const char *dir_path, unsigned int len, const WCHAR *name, int length, char *out )
+ {
+     unsigned int hash = dircache_hash_path( dir_path, len ), gen;
++    unsigned int added = 0, serial = 0, generation = 0, entries = 0;
++    struct dircache_counters c;
+     struct dircache_dir *dir, *fresh;
+     struct stat st;
+     ULONGLONG now = dircache_now_ms();
+@@ -1846,19 +2008,55 @@
+         return r;
+     }
+     dircache_stats.checks++;
++    if (dir && dir->counted && now - dir->checked < dircache_ttl_ms)
++    {
++        added = dir->added;
++        serial = dir->serial;
++        generation = dir->generation;
++        entries = dir->entries;
++    }
+     pthread_mutex_unlock( &dircache_mutex );
+ 
+     /* taken before the stat, so a change racing with it is checked next time */
+     gen = __atomic_load_n( &dircache_gen, __ATOMIC_ACQUIRE );
+     memcpy( path, dir_path, len );
+     path[len] = 0;
+-    if (stat( path, &st ) || !S_ISDIR( st.st_mode )) return -1;  /* the scan reports the error */
++    if (added && dircache_counters( path, -1, &c ))   /* in place of the stat */
++    {
++        st.st_dev = c.dev;
++        st.st_ino = c.ino;
++        st.st_mtimespec = c.mtime;
++        /* the added files were all created before this: are they all that changed? */
++        if (c.generation != generation + added || c.entries != entries + added) added = 0;
++    }
++    else
++    {
++        added = 0;
++        if (stat( path, &st ) || !S_ISDIR( st.st_mode )) return -1;  /* the scan reports the error */
++    }
+ 
+     pthread_mutex_lock( &dircache_mutex );
+-    if ((dir = dircache_get( dir_path, len, hash )) && dircache_same( dir, &st ))
++    dir = dircache_get( dir_path, len, hash );
++    /* another thread may have settled them, or put an older reading here, meanwhile */
++    if (dir && added && dir->serial == serial && dir->generation == generation &&
++        dir->dev == st.st_dev && dir->ino == st.st_ino)
++    {
++        dir->generation += added;
++        dir->entries += added;
++        dir->added -= added;
++        dir->mtime = st.st_mtimespec;
++        dir->kept = TRUE;
++        dir->gen = gen;
++        dircache_stats.kept++;
++        r = dircache_count( dircache_match( dir, name, length, out ) );
++        pthread_mutex_unlock( &dircache_mutex );
++        return r;
++    }
++    if (dir && !dir->added && dircache_same( dir, &st ) &&
++        !(dir->kept && now - dir->checked >= dircache_ttl_ms))
+     {
+         dir->gen = gen;
+-        dir->checked = now;
++        if (!dir->kept) dir->checked = now;
+         r = dircache_count( dircache_match( dir, name, length, out ) );
+         pthread_mutex_unlock( &dircache_mutex );
+         return r;
+@@ -5203,7 +5401,7 @@
+     free( objattr );
+ #ifdef WINE_IOS
+     /* the server may have created the file or directory */
+-    if (!status && disposition != FILE_OPEN && disposition != FILE_OVERWRITE) dircache_changed();
++    if (!status && disposition != FILE_OPEN && disposition != FILE_OVERWRITE) dircache_created( unix_name );
+ #endif
+     return status;
+ }
