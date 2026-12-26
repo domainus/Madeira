@@ -20,9 +20,13 @@ class SteamLibraryFetcher {
     // MARK: - Fetch Owned Games
 
     /// Fetches the account's package IDs from the license list, resolves them
-    /// to app IDs and returns the playable apps' metadata.
-    func fetchOwnedApps() async throws -> [SteamAppInfo] {
+    /// to app IDs and returns the playable apps' metadata. With the index of an
+    /// earlier refresh it asks Steam for change numbers first, and returns only
+    /// the apps that are new or changed; `unchangedApps` names the others.
+    func fetchOwnedApps(since previous: SteamLibraryIndex? = nil) async throws -> [SteamAppInfo] {
         try await session.ensureConnected()
+        var index = SteamLibraryIndex()
+        incomplete = false
 
         // Step 1: the license list (owned packages).
         SteamLog.trace("Fetching license list...")
@@ -33,23 +37,92 @@ class SteamLibraryFetcher {
         let packageTokens = try await fetchPICSAccessTokens(packageIDs: packageIDs)
 
         // Step 3: package info, to extract the app IDs.
-        let appIDs = try await fetchAppIDsFromPackages(packageIDs: packageIDs, tokens: packageTokens)
+        if let known = previous?.packages {
+            guard let same = try await unchanged(packageIDs, of: known, tokens: packageTokens, packages: true) else { return try await fetchEverything() }
+            index.packages = known.filter { same.contains($0.key) }
+        }
+        let changedPackages = packageIDs.filter { index.packages[$0] == nil }
+        index.packages.merge(try await fetchPackages(changedPackages, tokens: packageTokens)) { $1 }
+        let appIDs = index.packages.values.reduce(into: Set<UInt32>()) { $0.formUnion($1.apps) }
         SteamLog.trace("Found \(appIDs.count) unique app IDs")
 
         // Step 4: PICS access tokens for the apps.
         let appTokens = try await fetchPICSAccessTokens(appIDs: Array(appIDs))
 
         // Step 5: app info (name, depots, platform support, ...).
-        let appInfos = try await fetchAppInfo(appIDs: Array(appIDs), tokens: appTokens)
+        if let known = previous?.apps {
+            guard let same = try await unchanged(Array(appIDs), of: known, tokens: appTokens, packages: false) else { return try await fetchEverything() }
+            index.apps = known.filter { same.contains($0.key) }
+        }
+        var appInfos = try await fetchAppInfo(appIDs: appIDs.filter { index.apps[$0] == nil }, tokens: appTokens)
+        if let previous {
+            let stale = index.gamesWithOtherDLC(than: previous, adding: appInfos)
+            for id in stale { index.apps[id] = nil }
+            appInfos += try await fetchAppInfo(appIDs: Array(stale), tokens: appTokens)
+            if incomplete { return try await fetchEverything() }
+        }
         SteamLog.trace("Got info for \(appInfos.count) apps")
+        unchangedApps = Set(index.apps.keys)
+        ownedDLC = index.apps.compactMap { id, app in app.dlc.map { SteamAppInfo(appID: id, name: $0.name, type: .dlc, parentID: $0.parent) } }
+        for info in appInfos { index.apps[info.appID] = .init(info, token: appTokens[info.appID]) }
 
         // Playable types only: games, demos and applications. This leaves out
         // DLC, soundtracks and tools (redistributables, runtimes, SDKs, servers).
         // The owned DLC are kept aside for their games' downloads (SteamDLC).
         let games = appInfos.filter { $0.type.isPlayable }
-        ownedDLC = appInfos.filter { $0.type == .dlc }
+        ownedDLC += appInfos.filter { $0.type == .dlc }
+        self.index = index
+        SteamLog.event("[steam-library] product info read=\(appInfos.count) unchanged=\(unchangedApps.count) packages=\(changedPackages.count)/\(packageIDs.count)")
         SteamLog.trace("\(games.count) of \(appInfos.count) apps are playable (game/demo/application), \(ownedDLC.count) DLC")
         return games
+    }
+
+    /// Steam's answers left a doubt: reads everything, and leaves no index, so
+    /// the next refresh does too, without asking for change numbers.
+    private func fetchEverything() async throws -> [SteamAppInfo] {
+        SteamLog.event("[steam-library] unexpected answer: reading everything")
+        let apps = try await fetchOwnedApps()
+        index = nil
+        return apps
+    }
+
+    /// What the last fetchOwnedApps read, for the next one.
+    private(set) var index: SteamLibraryIndex?
+    /// The owned apps the last fetchOwnedApps left out, as Steam still lists
+    /// the change number of the index it was given.
+    private(set) var unchangedApps: Set<UInt32> = []
+
+    /// The IDs whose change number and token state are still the known ones. Nil
+    /// when a metadata-only request fails, or its answer is not exactly one
+    /// entry without product info per ID: the caller then reads everything.
+    private func unchanged<Known: SteamLibraryIndex.Entry>(_ ids: [UInt32], of known: [UInt32: Known], tokens: [UInt32: UInt64],
+                                                           packages: Bool) async throws -> Set<UInt32>? {
+        var same = Set<UInt32>()
+        let ids = Array(Set(ids))
+        do {
+            for start in stride(from: 0, to: ids.count, by: 2000) {
+                let batch = Array(ids[start..<min(start + 2000, ids.count)])
+                var waiting = Set(batch)
+                for response in try await productInfo(batch, tokens: tokens, packages: packages, metaDataOnly: true) {
+                    for id in packages ? response.unknownPackages : response.unknownApps {
+                        guard waiting.remove(id) != nil else { throw SteamError.invalidMessage }
+                    }
+                    let entries = packages ? response.packages.map { ($0.packageid, $0.missingToken ? 0 : $0.changeNumber, $0.buffer) }
+                        : response.apps.map { ($0.appid, $0.missingToken ? 0 : $0.changeNumber, $0.buffer) }
+                    for (id, change, buffer) in entries {
+                        guard waiting.remove(id) != nil, buffer.isEmpty else { throw SteamError.invalidMessage }
+                        if change != 0, let entry = known[id], entry.change == change, entry.token == SteamLibraryIndex.usable(tokens[id]) {
+                            same.insert(id)
+                        }
+                    }
+                }
+                guard waiting.isEmpty else { throw SteamError.invalidMessage }
+            }
+            return same
+        } catch {
+            try Task.checkCancellation()
+            return nil
+        }
     }
 
     /// The DLC apps of the account's licenses, from the last fetchOwnedApps.
@@ -276,12 +349,11 @@ class SteamLibraryFetcher {
         request.appids = appIDs
         request.packageids = packageIDs
 
-        let response = try await session.sendAndWait(
-            eMsg: .clientPICSAccessTokenRequest,
-            body: request.serialize(),
-            responseEMsg: .clientPICSAccessTokenResponse,
-            timeout: 30
-        )
+        let body = request.serialize()
+        let response = try await afterDrop {
+            try await self.session.sendAndWait(eMsg: .clientPICSAccessTokenRequest, body: body,
+                                               responseEMsg: .clientPICSAccessTokenResponse, timeout: 30)
+        }
 
         let tokenResponse = try CMsgClientPICSAccessTokenResponse.deserialize(from: response.body)
 
@@ -296,78 +368,138 @@ class SteamLibraryFetcher {
         return tokens
     }
 
-    // MARK: - Package Info → App IDs
+    // MARK: - Product Info
 
-    private func fetchAppIDsFromPackages(packageIDs: [UInt32], tokens: [UInt32: UInt64]) async throws -> Set<UInt32> {
-        var allAppIDs = Set<UInt32>()
-
-        // Package info requests in batches of 50.
-        let batches = stride(from: 0, to: packageIDs.count, by: 50).map {
-            Array(packageIDs[$0..<min($0 + 50, packageIDs.count)])
+    /// One product-info request for packages or apps, with every part of its answer.
+    private func productInfo(_ ids: [UInt32], tokens: [UInt32: UInt64], packages: Bool,
+                             metaDataOnly: Bool = false) async throws -> [CMsgClientPICSProductInfoResponse] {
+        var request = CMsgClientPICSProductInfoRequest()
+        if packages {
+            request.packages = ids.map { .init(packageid: $0, accessToken: tokens[$0] ?? 0) }
+        } else {
+            request.apps = ids.map { .init(appid: $0, accessToken: tokens[$0] ?? 0) }
         }
+        request.metaDataOnly = metaDataOnly
+        let body = request.serialize()
+        let responses = try await afterDrop {
+            try await self.session.sendAndWaitPICS(eMsg: .clientPICSProductInfoRequest, body: body, timeout: metaDataOnly ? 15 : 30)
+        }
+        let answers = try responses.map { try CMsgClientPICSProductInfoResponse.deserialize(from: $0.body) }
+        let answered = answers.reduce(0) { $0 + (packages ? $1.packages.count + $1.unknownPackages.count : $1.apps.count + $1.unknownApps.count) }
+        if answered < Set(ids).count { incomplete = true }
+        return answers
+    }
 
-        for batch in batches {
-            var request = CMsgClientPICSProductInfoRequest()
-            request.packages = batch.map { pkgID in
-                CMsgClientPICSProductInfoRequest.PackageInfo(
-                    packageid: pkgID,
-                    accessToken: tokens[pkgID] ?? 0
-                )
+    /// A product-info answer left out something it was asked for.
+    private var incomplete = false
+
+    /// Sends a request again, at most twice, when the connection dropped before
+    /// its answer. Signing out and a game session also close the connection;
+    /// they clear the Steam ID, and the request then fails.
+    private func afterDrop<Answer>(_ request: () async throws -> Answer) async throws -> Answer {
+        for _ in 0..<2 {
+            do { return try await request() } catch SteamError.disconnected where session.steamID != 0 {
+                try await session.ensureConnected()
             }
+        }
+        return try await request()
+    }
 
-            let responses = try await session.sendAndWaitPICS(
-                eMsg: .clientPICSProductInfoRequest,
-                body: request.serialize(),
-                timeout: 30
-            )
-
-            for response in responses {
-                let picsResponse = try CMsgClientPICSProductInfoResponse.deserialize(from: response.body)
-                for pkg in picsResponse.packages {
-                    allAppIDs.formUnion(VDFParser.parsePackageAppIDs(from: pkg.buffer))
+    /// The apps of each package, in requests of 50 packages.
+    private func fetchPackages(_ packageIDs: [UInt32], tokens: [UInt32: UInt64]) async throws -> [UInt32: SteamLibraryIndex.Package] {
+        var packages: [UInt32: SteamLibraryIndex.Package] = [:]
+        for start in stride(from: 0, to: packageIDs.count, by: 50) {
+            let batch = Array(packageIDs[start..<min(start + 50, packageIDs.count)])
+            for response in try await productInfo(batch, tokens: tokens, packages: true) {
+                for package in response.packages {
+                    packages[package.packageid] = .init(change: package.missingToken ? 0 : package.changeNumber,
+                                                        token: SteamLibraryIndex.usable(tokens[package.packageid]),
+                                                        apps: VDFParser.parsePackageAppIDs(from: package.buffer))
                 }
             }
         }
-
-        return allAppIDs
+        return packages
     }
 
-    // MARK: - App Info
-
+    /// App info, in requests of 50 apps.
     private func fetchAppInfo(appIDs: [UInt32], tokens: [UInt32: UInt64]) async throws -> [SteamAppInfo] {
         var allApps: [SteamAppInfo] = []
-
-        // App info requests in batches of 50.
-        let batches = stride(from: 0, to: appIDs.count, by: 50).map {
-            Array(appIDs[$0..<min($0 + 50, appIDs.count)])
-        }
-
-        for batch in batches {
-            var request = CMsgClientPICSProductInfoRequest()
-            request.apps = batch.map { appID in
-                CMsgClientPICSProductInfoRequest.AppInfo(
-                    appid: appID,
-                    accessToken: tokens[appID] ?? 0
-                )
-            }
-
-            let responses = try await session.sendAndWaitPICS(
-                eMsg: .clientPICSProductInfoRequest,
-                body: request.serialize(),
-                timeout: 30
-            )
-
-            for response in responses {
-                let picsResponse = try CMsgClientPICSProductInfoResponse.deserialize(from: response.body)
-                for app in picsResponse.apps {
-                    if let info = SteamAppInfo.parse(appID: app.appid, from: app.buffer) {
+        for start in stride(from: 0, to: appIDs.count, by: 50) {
+            let batch = Array(appIDs[start..<min(start + 50, appIDs.count)])
+            for response in try await productInfo(batch, tokens: tokens, packages: false) {
+                for app in response.apps {
+                    if var info = SteamAppInfo.parse(appID: app.appid, from: app.buffer) {
+                        info.changeNumber = app.missingToken ? 0 : app.changeNumber
                         allApps.append(info)
                     }
                 }
             }
         }
-
         return allApps
+    }
+}
+
+// MARK: - Library index
+
+/// What a library refresh read, by Steam's change numbers. Steam gives a
+/// package or an app a new number with every change of its product info, so the
+/// next refresh reads only those whose number moved (docs/STEAM_LIBRARY.md).
+/// It is only valid together with the list of games made in the same refresh.
+struct SteamLibraryIndex: Codable, Sendable {
+    protocol Entry { var change: UInt32 { get }; var token: Bool { get } }
+    struct Package: Codable, Sendable, Entry { var change: UInt32; var token: Bool; var apps: [UInt32] }
+    struct DLC: Codable, Sendable, Equatable { var name: String; var parent: UInt32? }
+    struct App: Codable, Sendable, Entry {
+        /// 0: always read again.
+        var change: UInt32
+        /// Read with an access token; without one Steam can leave parts out.
+        var token: Bool
+        /// Set for a DLC: what the records of its games repeat.
+        var dlc: DLC?
+        /// The DLC a playable app names (SteamAppInfo.knownDLC).
+        var knownDLC: [UInt32]?
+
+        init(_ info: SteamAppInfo, token: UInt64?) {
+            change = info.changeNumber
+            self.token = SteamLibraryIndex.usable(token)
+            if info.type == .dlc { dlc = DLC(name: info.name, parent: info.parentID) }
+            if info.type.isPlayable { knownDLC = info.knownDLC }
+        }
+    }
+
+    /// Everything besides Steam's product info that the list depends on.
+    var signature = ""
+    /// The games' own languages (SteamLanguage.gameChoices), which select their depots.
+    var gameLanguages: [String: String] = [:]
+    /// The last refresh that read everything.
+    var full = Date.distantPast
+    var packages: [UInt32: Package] = [:]
+    var apps: [UInt32: App] = [:]
+
+    init() {}
+    /// Nil for damaged data or another layout.
+    init?(encoded data: Data) {
+        guard let index = try? PropertyListDecoder().decode(SteamLibraryIndex.self, from: data) else { return nil }
+        self = index
+    }
+    func encoded() -> Data? {
+        let encoder = PropertyListEncoder()
+        encoder.outputFormat = .binary
+        return try? encoder.encode(self)
+    }
+
+    static func usable(_ token: UInt64?) -> Bool { (token ?? 0) != 0 }
+
+    /// The unchanged apps whose record lists DLC (SteamOwnedDLC.list) that was
+    /// added, removed or renamed, or got another parent, since `previous`.
+    func gamesWithOtherDLC(than previous: SteamLibraryIndex, adding changed: [SteamAppInfo]) -> Set<UInt32> {
+        let before = previous.apps.compactMapValues(\.dlc)
+        var now = apps.compactMapValues(\.dlc)
+        for info in changed where info.type == .dlc { now[info.appID] = DLC(name: info.name, parent: info.parentID) }
+        let other = Set(before.keys).union(now.keys).filter { before[$0] != now[$0] }
+        guard !other.isEmpty else { return [] }
+        let parents = Set(other.flatMap { [before[$0]?.parent, now[$0]?.parent].compactMap { $0 } })
+        return Set(apps.filter { id, app in parents.contains(id) || !other.isDisjoint(with: app.knownDLC ?? []) }.keys)
     }
 }
 

@@ -297,6 +297,9 @@ final class SteamOwnedLibrary: ObservableObject {
     /// Owned DLC is listed and downloaded with its game (SteamDLC); off with
     /// `env.MADEIRA_STEAM_DLC = 0`, when downloads take no DLC as before.
     static var dlcEnabled: Bool { SteamSignIn.flag("MADEIRA_STEAM_DLC", default: true) }
+    /// A refresh reads only what changed on Steam (SteamLibraryIndex); with
+    /// `env.MADEIRA_STEAM_DELTA_REFRESH = 0` every refresh reads the whole library.
+    static var deltaRefresh: Bool { SteamSignIn.flag("MADEIRA_STEAM_DELTA_REFRESH", default: true) }
 
     @Published private(set) var signedIn = false
     @Published private(set) var owned: [SteamOwnedGame] = [] { didSet { ownedRevision &+= 1 } }
@@ -330,6 +333,12 @@ final class SteamOwnedLibrary: ObservableObject {
     private lazy var downloader = DepotDownloader(session: session)
     private var started = false
     private var lastLibraryRefreshAttempt: Date?
+    /// The encoded SteamLibraryIndex of the refresh that made `owned`; nil when
+    /// there is none. Cleared with the list, and written in the same file.
+    private var libraryIndex: Data?
+    private var lastPull: Date?
+    /// Changes with every sign-in and sign-out, so a refresh that was running then does not publish.
+    private var accountGeneration = 0
     /// Which account the cached list belongs to: a SHA-256 of the account name,
     /// so the cache file holds no name.
     private var cachedAccount: String?
@@ -367,7 +376,7 @@ final class SteamOwnedLibrary: ObservableObject {
     }
     private static var cacheURL: URL { supportFolder.appendingPathComponent("steam-library.json") }
     private static var playtimeURL: URL { supportFolder.appendingPathComponent("steam-playtime.json") }
-    private struct Cache: Codable { var version: Int; var updated: Date; var account: String; var games: [SteamOwnedGame] }
+    private struct Cache: Codable { var version: Int; var updated: Date; var account: String; var games: [SteamOwnedGame]; var index: Data? }
 
     // MARK: Lifecycle
 
@@ -410,15 +419,16 @@ final class SteamOwnedLibrary: ObservableObject {
     private func signInChanged() {
         let now = SteamSignIn.isSignedIn
         guard now != signedIn || (now && Self.accountKey(SteamSignIn.accountName) != cachedAccount) else { return }
+        accountGeneration &+= 1
         signedIn = now
         if !now {
             for id in Array(downloads.keys) { pause(id) }
             session.logoff()
             clearCaches()
-            owned = []; libraryUpdated = nil; playtime = [:]; downloads = [:]
+            owned = []; libraryIndex = nil; libraryUpdated = nil; playtime = [:]; downloads = [:]
             SteamLog.event("[steam-library] signed out: list cleared")
         } else {
-            owned = []; libraryUpdated = nil; playtime = [:]
+            owned = []; libraryIndex = nil; libraryUpdated = nil; playtime = [:]
             Task { await refreshLibrary(interactive: true) }
         }
     }
@@ -428,7 +438,7 @@ final class SteamOwnedLibrary: ObservableObject {
         cachedAccount = account
         if let data = try? Data(contentsOf: Self.cacheURL), data.count <= 64 << 20,
            let cache = try? JSONDecoder().decode(Cache.self, from: data), cache.version == 2, cache.account == account {
-            owned = cache.games; libraryUpdated = cache.updated
+            owned = cache.games; libraryUpdated = cache.updated; libraryIndex = cache.index
         }
         if !owned.isEmpty, let data = try? Data(contentsOf: Self.playtimeURL), data.count <= 16 << 20,
            let cached = try? JSONDecoder().decode([Int: SteamPlaytime].self, from: data) {
@@ -447,33 +457,74 @@ final class SteamOwnedLibrary: ObservableObject {
 
     /// `interactive` refreshes (sign-in, the Refresh button) tell the user
     /// about failures; the automatic one only logs transient ones, so an
-    /// offline start does not raise an alert.
+    /// offline start does not raise an alert. Only what changed on Steam since
+    /// `libraryIndex` is read; the list is the same as after reading everything.
     func refreshLibrary(interactive: Bool = true) async {
         guard Self.enabled, signedIn, !refreshing, !inSession else { return }
         lastLibraryRefreshAttempt = Date()
         refreshing = true
-        defer { refreshing = false }
+        let generation = accountGeneration
+        defer {
+            refreshing = false
+            // The refresh of an account signed in meanwhile found this one still running.
+            if signedIn, generation != accountGeneration { Task { await refreshLibrary(interactive: true) } }
+        }
+        let signature = Self.indexSignature, gameLanguages = SteamLanguage.gameChoices
         do {
-            let apps = try await fetcher.fetchOwnedApps()
+            let previous = await usableIndex(signature: signature, gameLanguages: gameLanguages, interactive: interactive)
+            let apps = try await fetcher.fetchOwnedApps(since: previous)
+            var index = fetcher.index
+            index?.signature = signature
+            index?.gameLanguages = gameLanguages
+            index?.full = previous?.full ?? Date()
+            let indexData = await Task.detached(priority: .userInitiated) { [index] in index?.encoded() }.value
+            guard signedIn, generation == accountGeneration else { return }
             var ownedDLC: [UInt32: SteamAppInfo] = [:]
             if Self.dlcEnabled { for dlc in fetcher.ownedDLC { ownedDLC[dlc.appID] = dlc } }
-            let games = apps.filter(\.installableOnWindows).map { SteamOwnedGame($0, ownedDLC: ownedDLC) }
-                .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+            let kept = owned.filter { fetcher.unchangedApps.contains(UInt32($0.id)) }
+            let games = (kept + apps.filter(\.installableOnWindows).map { SteamOwnedGame($0, ownedDLC: ownedDLC) }).sorted { a, b in
+                let order = a.name.localizedStandardCompare(b.name)
+                return order == .orderedSame ? a.id < b.id : order == .orderedAscending
+            }
             owned = games
+            libraryIndex = indexData
             libraryUpdated = Date()
+            if interactive { lastPull = libraryUpdated }
             cachedAccount = Self.accountKey(SteamSignIn.accountName)
             writeCache()
-            SteamLog.event("[steam-library] owned apps=\(apps.count) windows-installable=\(games.count) dlc=\(ownedDLC.count)")
+            SteamLog.event("[steam-library] owned apps=\(apps.count) kept=\(kept.count) windows-installable=\(games.count) dlc=\(ownedDLC.count)")
             await refreshPlaytime()
         } catch {
             handleSessionError(error, context: "library", report: interactive)
         }
     }
 
+    /// What the games' records depend on besides Steam's product info: how this
+    /// version of Madeira reads it, the download language and the DLC switch.
+    private static var indexSignature: String {
+        let info = Bundle.main.infoDictionary
+        return "1|\(info?["CFBundleShortVersionString"] ?? "")|\(info?["CFBundleVersion"] ?? "")|\(SteamLanguage.download)|\(dlcEnabled)"
+    }
+
+    /// The last refresh's index, or nil when this refresh reads everything: no
+    /// readable index, another signature, a week since everything was last
+    /// read, or a second pull within two minutes (the list looked wrong).
+    private func usableIndex(signature: String, gameLanguages: [String: String], interactive: Bool) async -> SteamLibraryIndex? {
+        guard Self.deltaRefresh, let data = libraryIndex else { return nil }
+        if interactive, let lastPull, Date().timeIntervalSince(lastPull) < 120 { return nil }
+        guard var index = await Task.detached(priority: .userInitiated, operation: { SteamLibraryIndex(encoded: data) }).value,
+              index.signature == signature, (0..<7 * 86400).contains(Date().timeIntervalSince(index.full)) else { return nil }
+        // A game whose own language changed takes other depots: read it again.
+        for id in Set(gameLanguages.keys).union(index.gameLanguages.keys) where gameLanguages[id] != index.gameLanguages[id] {
+            if let id = UInt32(id) { index.apps[id] = nil }
+        }
+        return index
+    }
+
     private func writeCache() {
         guard let account = cachedAccount, let updated = libraryUpdated else { return }
         try? FileManager.default.createDirectory(at: Self.supportFolder, withIntermediateDirectories: true)
-        try? JSONEncoder().encode(Cache(version: 2, updated: updated, account: account, games: owned))
+        try? JSONEncoder().encode(Cache(version: 2, updated: updated, account: account, games: owned, index: libraryIndex))
             .write(to: Self.cacheURL, options: .atomic)
     }
 

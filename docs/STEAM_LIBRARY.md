@@ -126,6 +126,20 @@ to; removed at sign-out) and refreshed when it is older than six hours. Steam's
 own playtime record for the account comes from `Player.GetOwnedGames` over the
 same connection (`steam-playtime.json`).
 
+**A refresh reads only what changed.** Steam numbers every change of a package
+or an app. The cache keeps those numbers beside the list (`SteamLibraryIndex`),
+and a refresh first asks for the numbers alone (`meta_data_only`), then for the
+product info of what is new or changed, and of a game whose owned DLC changed.
+The result is the list a full read gives. Everything is read again when the
+cache has no usable numbers (first load, another account, another version of
+Madeira, another game language, a damaged file), when Steam's answer is not
+exactly one number per package and app, when the last full read is a week old,
+and on a second pull to refresh within two minutes of the first: pull twice if
+the list looks wrong. An app or package without a change number, or whose
+information Steam withheld for want of an access token, is read every time.
+A request lost with a dropped connection is sent again after reconnecting, at
+most twice. Log: `[steam-library] product info read=<apps> unchanged=<apps>`.
+
 **The token.** The connection reads the sign-in from `SteamSignIn` and never
 stores a token of its own: there is no second Keychain item and no token in
 UserDefaults or a file. The connection is closed after 60 seconds of no use and
@@ -384,6 +398,8 @@ In `Documents/madeira.cfg`, all on by default:
   permission request.
 - `env.MADEIRA_STEAM_DLC = 0`: no owned DLC is listed or downloaded (above,
   "DLC").
+- `env.MADEIRA_STEAM_DELTA_REFRESH = 0`: every refresh reads the whole library
+  again.
 
 `env.MADEIRA_STEAM_TRACE = 1` adds protocol trace lines (message names and
 result codes, never payloads or credentials).
