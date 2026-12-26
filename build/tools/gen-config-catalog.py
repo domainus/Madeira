@@ -1123,6 +1123,17 @@ OVERLAY = {
                         "gives the next draw a fresh buffer, so draws already recorded keep what they read. "
                         "[d3d9-index-range] lines in the log say how much was copied. 0: the whole-buffer copy, as before. "
                         "Read once per session."},
+    # DXMT's Direct3D 9 vertex buffers read it (dxmt, build/dxmt-patches/0003-d3d9-vertex-range-per-draw.patch).
+    "env.MADEIRA_D3D9_VERTEX_RANGE": {"category": "Direct3D 9/10/11 (DXMT)",
+                "title": "Direct3D 9: upload only the vertex bytes a draw reads",
+                "kind": "bool", "default": "1", "sources": ["build/dxmt-patches/0003-d3d9-vertex-range-per-draw.patch"],
+                "note": "On by default. A 32-bit Direct3D 9 game writes its vertex buffers through a copy Madeira keeps (a "
+                        "64-bit game too, except for dynamic ones); a draw now copies only the vertices it reads into "
+                        "the buffer the GPU reads, instead of every bound buffer whole before every draw after a lock. "
+                        "Instanced draws, UP draws, draws that read past a buffer and locks that rewrite vertices already "
+                        "drawn keep the whole copy. "
+                        "[d3d9-vertex-range] lines in the log say how much was copied. 0: the whole-buffer copy, as before. "
+                        "Set it in the game's own file when vertices flicker or go missing; read when the program starts."},
     # DXMT's Direct3D 9 format gate reads it (dxmt/src/d3d9/d3d9_format.cpp, isColorRTFormat).
     "env.MADEIRA_D3D9_LUMINANCE_RT": {"category": "Direct3D 9/10/11 (DXMT)",
                 "title": "Direct3D 9: luminance formats as render targets",

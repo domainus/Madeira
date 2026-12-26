@@ -1,0 +1,471 @@
+diff --git a/src/d3d9/d3d9_buffer.cpp b/src/d3d9/d3d9_buffer.cpp
+index 5c2fc19..465a13d 100644
+--- a/src/d3d9/d3d9_buffer.cpp
++++ b/src/d3d9/d3d9_buffer.cpp
+@@ -13,6 +13,7 @@
+ #include <algorithm>
+ #include <cstdint>
+ #include <cstring>
++#include <utility>
+ 
+ namespace dxmt {
+ 
+@@ -99,6 +100,44 @@ noteIndexRangeStore(IndexRangeStats &stats, uint64_t stored, uint64_t whole) {
+ 
+ IndexRangeStats g_indexRangeStats;
+ 
++// MTLD3D9VertexBuffer::refreshRange: a draw stores only the vertex bytes it
++// reads. MADEIRA_D3D9_VERTEX_RANGE=0 keeps the whole-buffer refresh before
++// every draw. Read once.
++bool
++vertexRangeEnabled() {
++  static const bool enabled = env::getEnvVar("MADEIRA_D3D9_VERTEX_RANGE") != "0";
++  return enabled;
++}
++
++// As IndexRangeStats; a rename here is a whole-buffer refresh.
++struct VertexRangeStats {
++  uint64_t refreshes = 0, stored = 0, whole = 0, renames = 0;
++};
++
++void
++noteVertexRangeRefresh(VertexRangeStats &stats, uint64_t stored, uint64_t whole) {
++  ++stats.refreshes;
++  stats.stored += stored;
++  stats.whole += whole;
++  if (stats.refreshes != 1 && stats.refreshes != 4096 && (stats.refreshes & ((1u << 18) - 1)) != 0)
++    return;
++  Logger::info(
++      "[d3d9-vertex-range] " + std::to_string(stats.refreshes) + " vertex refreshes, " +
++      std::to_string(stats.stored >> 10) + " KB stored where the whole-buffer refresh would have stored up to " +
++      std::to_string(stats.whole >> 10) + " KB, " + std::to_string(stats.renames) +
++      " whole (MADEIRA_D3D9_VERTEX_RANGE=0 restores the whole-buffer refresh)"
++  );
++}
++
++VertexRangeStats g_vertexRangeStats;
++
++// What one store costs beside its bytes, in bytes: where the allocation has no
++// address this process can reach, each store is a call to the unix side.
++constexpr uint64_t kVertexStoreOverhead = 16384;
++// What finding a range current costs, in bytes: the draw still scanned its
++// indices. A buffer drawn only in part is so completed and stops costing that.
++constexpr uint64_t kVertexCurrentOverhead = 4096;
++
+ // A direct-mapped buffer's allocations keep the default CPU cache mode rather
+ // than write-combined: the application may read what it locked, and
+ // ProcessVertices and the strip and fan index scans read it too
+@@ -178,6 +217,8 @@ MTLD3D9VertexBuffer::MTLD3D9VertexBuffer(
+   // until the app writes them (DXVK d3d9_common_buffer.cpp).
+   if (m_pool != D3DPOOL_DEFAULT)
+     m_dirty = true;
++  else
++    m_readEnd = m_size; // refreshRange: draws may read the undefined contents
+   // Self-pin: same shape as MTLD3D9Surface / MTLD3D9Texture. The
+   // override Release path drops the device pin after ComObject::
+   // Release has decremented public to 0; the self-pin keeps `this`
+@@ -270,6 +311,110 @@ MTLD3D9VertexBuffer::refreshWholeMirror() {
+   m_dirty = m_writeLocked;
+ }
+ 
++// refreshWholeMirror stores the whole mirror before every draw that follows a
++// write lock, and before every draw while a lock is held, so an engine that
++// appends each mesh to one large vertex buffer copies that buffer per draw.
++//
++// A draw reads the bytes vertex_bytes_read (d3d9_vertex_range.hpp) computes, so
++// only those have to be current when it is recorded. As in
++// MTLD3D9IndexBuffer::refreshRange the range comes from the draw, never from a
++// lock's window; a write lock makes every byte suspect, and a held one keeps it
++// so. What decides between a store in place and refreshWholeMirror's rename:
++// - Every byte a recorded draw may read of the current allocation lies in
++//   [m_readBegin, m_readEnd): each draw adds its range, and a buffer that is not
++//   dirty, whose draws are not seen here, counts as read whole.
++// - A store outside that span changes no recorded draw. A store inside it does
++//   not either while every write lock since the rename carried NOOVERWRITE: the
++//   application then promised not to change those bytes, so it rewrites the
++//   values they hold. Both go in place.
++// - Any other store, and any draw whose range is not known, is
++//   refreshWholeMirror itself: the same rename, copy and out-of-memory steps, at
++//   the same cost, never more often than before.
++// - Once the stores since the last write lock would cost half a whole copy, the
++//   rest is stored too: scattered draws of a buffer that is no longer written
++//   stay under one and a half whole copies, and then stop costing anything.
++void
++MTLD3D9VertexBuffer::refreshRange(UINT begin, UINT end) {
++  if (!m_dirty || m_direct)
++    return;
++  if (!vertexRangeEnabled()) {
++    refreshWholeMirror();
++    return;
++  }
++  end = std::min(end, m_size);
++  if (begin >= end)
++    return;
++  const bool unbounded = begin == 0 && end == m_size;
++  const auto isCurrent = [&] { return !m_writeLocked && begin >= m_currentBegin && end <= m_currentEnd; };
++  if (!m_writeLocked) {
++    m_storeCost += isCurrent() ? kVertexCurrentOverhead : end - begin + kVertexStoreOverhead;
++    if (m_storeCost >= m_size / 2) {
++      begin = 0;
++      end = m_size;
++    }
++  }
++  uint64_t stored = 0;
++  if (!isCurrent()) {
++    // The bytes to store: the range, minus what is current already when the two
++    // touch. While a write lock is held nothing is current (see m_writeLocked).
++    struct {
++      UINT begin, end;
++    } parts[2] = {{begin, end}, {0, 0}};
++    const bool grow = m_currentBegin < m_currentEnd && begin <= m_currentEnd && end >= m_currentBegin;
++    if (grow) {
++      parts[0] = {begin, std::max(begin, m_currentBegin)};
++      parts[1] = {std::min(end, m_currentEnd), end};
++    }
++    bool rename = unbounded;
++    for (const auto &part : parts)
++      rename |= m_renameDue && part.begin < part.end && part.begin < m_readEnd && part.end > m_readBegin;
++    if (rename) {
++      // It clears m_dirty when the mirror was stored and no lock is held.
++      const bool held = std::exchange(m_writeLocked, false);
++      refreshWholeMirror();
++      m_writeLocked = held;
++      const bool done = !std::exchange(m_dirty, true);
++      ++g_vertexRangeStats.renames;
++      m_readBegin = m_readEnd = 0;
++      if (!done) {
++        // Out of video memory: this draw reads what the allocation holds, so no
++        // byte of it may change in place while the rename is due.
++        m_readEnd = m_size;
++        return;
++      }
++      stored = m_size;
++      m_renameDue = m_renameEachStore;
++      m_currentBegin = 0;
++      m_currentEnd = held ? 0 : m_size;
++    } else {
++      for (const auto &part : parts) {
++        if (part.begin >= part.end)
++          continue;
++        m_dynamic->immediateName()->updateContents(
++            part.begin, static_cast<const char *>(m_hostPtr) + part.begin, part.end - part.begin,
++            m_dynamic->immediateSuballocation()
++        );
++        stored += part.end - part.begin;
++      }
++      // One interval is remembered: the two joined, else the larger.
++      if (grow) {
++        m_currentBegin = std::min(begin, m_currentBegin);
++        m_currentEnd = std::max(end, m_currentEnd);
++      } else if (!m_writeLocked && end - begin >= m_currentEnd - m_currentBegin) {
++        m_currentBegin = begin;
++        m_currentEnd = end;
++      }
++    }
++    noteVertexRangeRefresh(g_vertexRangeStats, stored, m_size);
++  }
++  const bool first = m_readBegin == m_readEnd;
++  m_readBegin = first ? begin : std::min(begin, m_readBegin);
++  m_readEnd = first ? end : std::max(end, m_readEnd);
++  // Read whole and current whole: later draws need nothing until the next lock.
++  if (!m_writeLocked && begin == 0 && end == m_size)
++    m_dirty = m_renameDue = false;
++}
++
+ void
+ MTLD3D9VertexBuffer::markLosable() {
+   if (!m_isLosable) {
+@@ -440,6 +585,14 @@ MTLD3D9VertexBuffer::Lock(UINT OffsetToLock, UINT SizeToLock, void **ppbData, DW
+   if (buffer_lock_updates_dirty(Flags)) {
+     m_dirty = true;
+     m_writeLocked = true;
++    // refreshRange: no byte is known to be current any more, and without
++    // NOOVERWRITE the application may change bytes a recorded draw reads.
++    m_currentBegin = m_currentEnd = 0;
++    m_storeCost = 0;
++    if (!(Flags & D3DLOCK_NOOVERWRITE)) {
++      m_renameDue = true;
++      m_renameEachStore = true;
++    }
+   }
+   m_lockCount.increment();
+   *ppbData = static_cast<char *>(m_hostPtr) + OffsetToLock;
+@@ -454,8 +607,11 @@ MTLD3D9VertexBuffer::Unlock() {
+   // refreshes it, because an application may still be writing through the
+   // pointer it was handed: a lock is advisory about its extent and about its
+   // lifetime both, so anything finalised at Unlock can already be stale.
+-  if (m_lockCount.decrement() == 0)
++  if (m_lockCount.decrement() == 0) {
+     m_writeLocked = false;
++    // refreshRange: no lock without NOOVERWRITE is held any more.
++    m_renameEachStore = false;
++  }
+   return D3D_OK;
+ }
+ 
+diff --git a/src/d3d9/d3d9_buffer.hpp b/src/d3d9/d3d9_buffer.hpp
+index 28a164d..f555a3e 100644
+--- a/src/d3d9/d3d9_buffer.hpp
++++ b/src/d3d9/d3d9_buffer.hpp
+@@ -82,6 +82,11 @@ public:
+   // also what lets the copy be hoisted ahead of a render pass instead of
+   // splitting one.
+   void refreshWholeMirror();
++  // Bring only the bytes [begin, end) of the current allocation up to date: what
++  // one draw reads of this buffer (d3d9_vertex_range.hpp). (0, UINT_MAX) is the
++  // whole buffer. See the definition for why this is as safe as
++  // refreshWholeMirror; MADEIRA_D3D9_VERTEX_RANGE=0 makes it one.
++  void refreshRange(UINT begin, UINT end);
+   // Raw access to the owning device: same rationale as
+   // MTLD3D9Surface / MTLD3D9Texture: SetStreamSource's cross-device
+   // check needs identity, not a public ref, on a hot path.
+@@ -124,6 +129,17 @@ private:
+   // See MTLD3D9VertexBuffer::m_dirty and ::m_writeLocked.
+   bool m_dirty = false;
+   bool m_writeLocked = false;
++  // refreshRange only; see MTLD3D9IndexBuffer's members of the same names.
++  bool m_renameDue = false;
++  bool m_renameEachStore = false;
++  UINT m_currentBegin = 0;
++  UINT m_currentEnd = 0;
++  // refreshRange only. Covers every byte of the current allocation a recorded
++  // draw may read.
++  UINT m_readBegin = 0;
++  UINT m_readEnd = 0;
++  // refreshRange only. What the stores since the last write lock cost, in bytes.
++  uint64_t m_storeCost = 0;
+   // Lock hands out the allocation draws read, not the mirror
+   // (d3d9_buffer_map.hpp, direct mapping): a DEFAULT + DYNAMIC buffer in a
+   // 64-bit guest. There is then no mirror and nothing to refresh.
+diff --git a/src/d3d9/d3d9_device.cpp b/src/d3d9/d3d9_device.cpp
+index 6da7305..6436fc8 100644
+--- a/src/d3d9/d3d9_device.cpp
++++ b/src/d3d9/d3d9_device.cpp
+@@ -7448,7 +7448,7 @@ MTLD3D9Device::DrawPrimitive(D3DPRIMITIVETYPE PrimitiveType, UINT StartVertex, U
+     if (ib_handle == 0)
+       return D3D_OK;
+     BatchedDraw draw{};
+-    draw.cap = BuildDrawCapture(0, 0);
++    draw.cap = BuildDrawCapture(0, 0, {D3D9VertexReads::kRange, StartVertex, uint64_t(PrimitiveCount) + 2});
+     draw.type = BatchedDraw::kIndexed;
+     draw.primitive_type = D3DPT_TRIANGLELIST;
+     draw.vertex_or_index_count = PrimitiveCount * 3;
+@@ -7462,7 +7462,7 @@ MTLD3D9Device::DrawPrimitive(D3DPRIMITIVETYPE PrimitiveType, UINT StartVertex, U
+   }
+   UINT vertex_count = prim_to_vertex_count(PrimitiveType, PrimitiveCount);
+   BatchedDraw draw{};
+-  draw.cap = BuildDrawCapture(0, 0);
++  draw.cap = BuildDrawCapture(0, 0, {D3D9VertexReads::kRange, StartVertex, vertex_count});
+   draw.type = BatchedDraw::kNonIndexed;
+   draw.primitive_type = PrimitiveType;
+   draw.vertex_or_index_count = vertex_count;
+@@ -7526,7 +7526,9 @@ MTLD3D9Device::DrawIndexedPrimitive(
+     if (ib_handle == 0)
+       return D3D_OK;
+     BatchedDraw draw{};
+-    draw.cap = BuildDrawCapture(0, 0);
++    draw.cap = BuildDrawCapture(
++        0, 0, {D3D9VertexReads::kIndices, BaseVertexIndex, uint64_t(fan_prim_count) + 2, src, src_idx_size}
++    );
+     draw.type = BatchedDraw::kIndexed;
+     draw.primitive_type = D3DPT_TRIANGLELIST;
+     draw.vertex_or_index_count = fan_prim_count * 3;
+@@ -7572,7 +7574,7 @@ MTLD3D9Device::DrawIndexedPrimitive(
+         if (ib_handle == 0)
+           return D3D_OK;
+         BatchedDraw draw{};
+-        draw.cap = BuildDrawCapture(0, 0);
++        draw.cap = BuildDrawCapture(0, 0, {D3D9VertexReads::kIndices, BaseVertexIndex, strip_count, src16, 2});
+         draw.type = BatchedDraw::kIndexed;
+         draw.primitive_type = PrimitiveType;
+         draw.vertex_or_index_count = strip_count;
+@@ -7592,8 +7594,15 @@ MTLD3D9Device::DrawIndexedPrimitive(
+   const uint64_t ib_size = m_indexBuffer->size();
+   const uint64_t ib_begin = std::min<uint64_t>(uint64_t(StartIndex) * ib_index_size, ib_size);
+   const uint64_t ib_end = std::min<uint64_t>(ib_begin + uint64_t(index_count) * ib_index_size, ib_size);
++  // Past the end of the index buffer the indices are not known.
++  D3D9VertexReads vertices;
++  if (const void *ib_data = m_indexBuffer->hostPointer(); ib_data && ib_end - ib_begin == index_count * ib_index_size)
++    vertices = {
++        D3D9VertexReads::kIndices, BaseVertexIndex, index_count, static_cast<const char *>(ib_data) + ib_begin,
++        static_cast<uint32_t>(ib_index_size)
++    };
+   BatchedDraw draw{};
+-  draw.cap = BuildDrawCapture(static_cast<UINT>(ib_begin), static_cast<UINT>(ib_end));
++  draw.cap = BuildDrawCapture(static_cast<UINT>(ib_begin), static_cast<UINT>(ib_end), vertices);
+   draw.type = BatchedDraw::kIndexed;
+   draw.primitive_type = PrimitiveType;
+   draw.vertex_or_index_count = index_count;
+@@ -7604,11 +7613,48 @@ MTLD3D9Device::DrawIndexedPrimitive(
+   return D3D_OK;
+ }
+ 
++// Bring what the draw reads of every bound vertex buffer up to date.
++void
++MTLD3D9Device::refreshVertexStreams(D3D9VertexReads vertices) {
++  // An instanced draw steps some streams by instance: not bounded here.
++  if (m_streamFreq[0] & D3DSTREAMSOURCE_INDEXEDDATA)
++    vertices = {};
++  uint32_t done = 0;
++  for (uint32_t s = 0; s < D3D9_MAX_VERTEX_STREAMS; ++s) {
++    auto *vb = m_vertexBuffers[s].ptr();
++    if (!vb || !vb->isDirty() || (done & (1u << s)))
++      continue;
++    // Reading more index bytes than the buffer holds would cost more than the
++    // whole copy it saves.
++    if (vertices.kind == D3D9VertexReads::kIndices && vertices.count * vertices.index_size <= vb->size())
++      vertices = resolve_vertex_reads(vertices);
++    // A buffer bound to several streams takes one range covering them all: a
++    // second refresh could rename and leave the first stream's bytes behind.
++    D3D9ByteRange range{UINT_MAX, 0};
++    for (uint32_t t = s; t < D3D9_MAX_VERTEX_STREAMS; ++t) {
++      if (m_vertexBuffers[t].ptr() != vb)
++        continue;
++      done |= 1u << t;
++      D3D9ByteRange read; // the whole buffer
++      if (!(m_streamFreq[t] & D3DSTREAMSOURCE_INSTANCEDATA))
++        read = vertex_bytes_read(
++            vertices, t, m_streamOffsets[t], m_streamStrides[t], vb->size(), m_vertexDeclaration->elements(),
++            m_vertexDeclaration->elementCount()
++        );
++      if (read.begin >= read.end)
++        continue;
++      range.begin = std::min(range.begin, read.begin);
++      range.end = std::max(range.end, read.end);
++    }
++    vb->refreshRange(range.begin, range.end);
++  }
++}
++
+ // Shared body: bound-stream differ in IB/count/BaseVertexIndex; UP inject transient slot-0.
+ // Validation gate reads from capture (caller-provided or UP-built at queue time).
+ // UP build at queue time ensures validation sees shader/RT bindings from draw thread, not FlushDrawBatch thread.
+ MTLD3D9Device::D3D9DrawCapture
+-MTLD3D9Device::BuildDrawCapture(UINT ib_begin, UINT ib_end) {
++MTLD3D9Device::BuildDrawCapture(UINT ib_begin, UINT ib_end, const D3D9VertexReads &vertices) {
+   // Bring every bound buffer's device copy up to date before the record timer
+   // starts. The refresh charges itself to the staging axis, so timing it here as
+   // well would count it on two axes that the frontend total adds together, and
+@@ -7616,10 +7662,7 @@ MTLD3D9Device::BuildDrawCapture(UINT ib_begin, UINT ib_end) {
+   // cache is current, and refreshing every stream before any is frozen still
+   // leaves each rename ahead of the freeze that names it. The pre-draw sweeps in
+   // QueueBatchedDraw sit outside their timer for the same reason.
+-  for (uint32_t s = 0; s < D3D9_MAX_VERTEX_STREAMS; ++s) {
+-    if (auto *vb = m_vertexBuffers[s].ptr())
+-      vb->refreshWholeMirror();
+-  }
++  refreshVertexStreams(vertices);
+   // The index buffer stores only the bytes the draw reads, nothing for a draw
+   // that reads none of it (the declaration's comment).
+   if (m_indexBuffer.ptr() != nullptr) {
+diff --git a/src/d3d9/d3d9_device.hpp b/src/d3d9/d3d9_device.hpp
+index ca4d316..50833b1 100644
+--- a/src/d3d9/d3d9_device.hpp
++++ b/src/d3d9/d3d9_device.hpp
+@@ -12,6 +12,7 @@
+ #include "d3d9_mem.hpp"
+ #include "d3d9_multithread.hpp"
+ #include "d3d9_state_block_changes.hpp"
++#include "d3d9_vertex_range.hpp"
+ #include "dxmt_buffer.hpp"
+ #include "dxmt_command.hpp"
+ #include "dxmt_command_queue.hpp"
+@@ -1083,7 +1084,10 @@ private:
+   // reads (MTLD3D9IndexBuffer::refreshRange): an empty range for a draw that
+   // reads none (non-indexed, or with an index buffer of its own); the default
+   // refreshes the whole buffer, as every draw did before.
+-  D3D9DrawCapture BuildDrawCapture(UINT ib_begin = 0, UINT ib_end = UINT_MAX);
++  // `vertices` names the vertices the draw reads of the bound streams, for
++  // refreshVertexStreams; the default refreshes every stream whole.
++  D3D9DrawCapture BuildDrawCapture(UINT ib_begin = 0, UINT ib_end = UINT_MAX, const D3D9VertexReads &vertices = {});
++  void refreshVertexStreams(D3D9VertexReads vertices);
+ 
+   // Op-stream queue helpers. QueueBatchedDraw appends to m_pendingDraws
+   // *and* records its position in m_pendingOps; QueueBlitOp does the
+diff --git a/src/d3d9/d3d9_vertex_range.hpp b/src/d3d9/d3d9_vertex_range.hpp
+new file mode 100644
+index 0000000..d6d1402
+--- /dev/null
++++ b/src/d3d9/d3d9_vertex_range.hpp
+@@ -0,0 +1,81 @@
++#pragma once
++#include <algorithm>
++#include <cstdint>
++
++#include "d3d9.h"
++#include "d3d9_process_vertices.hpp"
++
++// Which bytes of a bound vertex buffer one draw reads, for
++// MTLD3D9VertexBuffer::refreshRange. No device or Metal include surface, like
++// d3d9_buffer_map.hpp, so a host test runs it against a model of the fetch.
++
++namespace dxmt {
++
++// The vertices a draw reads. The default means "not known": every dirty vertex
++// buffer is then refreshed whole, as before every draw without this.
++struct D3D9VertexReads {
++  enum Kind { kUnknown, kRange, kIndices } kind = kUnknown;
++  int64_t first = 0;             // kRange: the first vertex; kIndices: BaseVertexIndex
++  uint64_t count = 0;            // kRange: vertices; kIndices: indices
++  const void *indices = nullptr; // kIndices: the index data the draw reads
++  uint32_t index_size = 0;       // kIndices: 2 or 4
++};
++
++template <typename T>
++inline D3D9VertexReads
++vertex_reads_of_indices(const T *indices, uint64_t count, int64_t base_vertex) {
++  T lo = indices[0], hi = indices[0];
++  for (uint64_t i = 1; i < count; ++i) {
++    lo = std::min(lo, indices[i]);
++    hi = std::max(hi, indices[i]);
++  }
++  return {D3D9VertexReads::kRange, base_vertex + int64_t(lo), uint64_t(hi) - lo + 1};
++}
++
++// Turn kIndices into the kRange its indices span. The indices are read, never
++// MinVertexIndex / NumVertices, which applications get wrong.
++inline D3D9VertexReads
++resolve_vertex_reads(const D3D9VertexReads &reads) {
++  if (reads.kind != D3D9VertexReads::kIndices)
++    return reads;
++  if (!reads.indices || !reads.count)
++    return {};
++  return reads.index_size == 4
++             ? vertex_reads_of_indices(static_cast<const uint32_t *>(reads.indices), reads.count, reads.first)
++             : vertex_reads_of_indices(static_cast<const uint16_t *>(reads.indices), reads.count, reads.first);
++}
++
++struct D3D9ByteRange {
++  UINT begin = 0;
++  UINT end = UINT32_MAX; // the default is the whole buffer
++};
++
++// The bytes of a `size`-byte buffer bound to `stream` that a kRange draw reads.
++// The generated shaders (airconv dxso_compile.cpp and ffp_compile.cpp) fetch an
++// element at
++//   stream_offset + min(uint32(stride * vertex), size - stride) + element.Offset
++// so the answer is the span of the draw's vertices only while no vertex wraps
++// or reaches that clamp. Any that could gets the whole buffer.
++inline D3D9ByteRange
++vertex_bytes_read(
++    const D3D9VertexReads &reads, UINT stream, UINT stream_offset, UINT stride, UINT size,
++    const D3DVERTEXELEMENT9 *elements, UINT element_count
++) {
++  if (reads.kind != D3D9VertexReads::kRange || !reads.count || reads.first < 0 || stride > size)
++    return {};
++  const uint64_t first = uint64_t(reads.first), last = first + reads.count - 1;
++  if (last < first || last > UINT32_MAX || last * stride > size - stride)
++    return {};
++  // The last vertex reads to the end of its furthest element, which a
++  // declaration may place past the stride.
++  uint64_t extent = stride;
++  for (UINT i = 0; i < element_count; ++i)
++    if (elements[i].Stream == stream)
++      extent = std::max<uint64_t>(extent, uint64_t(elements[i].Offset) + decl_element_byte_size(elements[i].Type));
++  return {
++      UINT(std::min<uint64_t>(stream_offset + first * stride, size)),
++      UINT(std::min<uint64_t>(stream_offset + last * stride + extent, size))
++  };
++}
++
++} // namespace dxmt
