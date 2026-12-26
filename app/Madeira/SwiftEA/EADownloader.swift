@@ -416,7 +416,8 @@ final class EADownloader: @unchecked Sendable {
         var crc = EACRC32()
         var total: Int64 = 0
         while true {
-            let chunk = handle.readData(ofLength: 4 << 20)
+            // FileHandle's reads are autoreleased: without a pool the whole file stays in memory.
+            let chunk = autoreleasepool { handle.readData(ofLength: 4 << 20) }
             if chunk.isEmpty { break }
             crc.update(chunk); total += Int64(chunk.count)
             progress(chunk.count)

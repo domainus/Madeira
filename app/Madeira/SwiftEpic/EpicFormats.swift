@@ -143,7 +143,8 @@ enum EpicCodec {
         defer { try? handle.close() }
         var sha = Insecure.SHA1()
         while true {
-            let block = try handle.read(upToCount: 4 << 20) ?? Data()
+            // FileHandle's reads are autoreleased: without a pool the whole file stays in memory.
+            let block = try autoreleasepool { try handle.read(upToCount: 4 << 20) } ?? Data()
             if block.isEmpty { break }
             sha.update(data: block)
             progress(block.count)

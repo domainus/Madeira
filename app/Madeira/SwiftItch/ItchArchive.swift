@@ -199,6 +199,7 @@ enum ItchArchive {
     /// One entry's data, stored or deflated, to `output`; returns its CRC-32.
     private static func copy(_ entry: Entry, from input: FileHandle, to output: FileHandle,
                              progress: (UInt64) -> Void) throws -> UInt32 {
+        // FileHandle's reads are autoreleased: without a pool the whole archive stays in memory.
         let chunk = 1 << 20
         var crc = crc32(0, nil, 0)
         var left = entry.compressed
@@ -206,7 +207,7 @@ enum ItchArchive {
         if entry.method == 0 {
             guard entry.compressed == entry.size else { throw ItchArchiveError.damaged("stored-size") }
             while left > 0 {
-                let data = try input.read(upToCount: Int(min(UInt64(chunk), left))) ?? Data()
+                let data = try autoreleasepool { try input.read(upToCount: Int(min(UInt64(chunk), left))) } ?? Data()
                 guard !data.isEmpty else { throw ItchArchiveError.damaged("short-read") }
                 crc = data.withUnsafeBytes { crc32(crc, $0.bindMemory(to: Bytef.self).baseAddress, uInt($0.count)) }
                 try output.write(contentsOf: data)
@@ -224,7 +225,7 @@ enum ItchArchive {
         var finished = false
         while !finished {
             try Task.checkCancellation()
-            let packed = left > 0 ? (try input.read(upToCount: Int(min(UInt64(chunk), left))) ?? Data()) : Data()
+            let packed = left > 0 ? (try autoreleasepool { try input.read(upToCount: Int(min(UInt64(chunk), left))) } ?? Data()) : Data()
             if left > 0 && packed.isEmpty { throw ItchArchiveError.damaged("short-read") }
             left -= UInt64(packed.count)
             let before = written
