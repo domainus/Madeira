@@ -15,8 +15,8 @@ ports of another project.
 
 Part B builds the production Swift (protocol messages, message codec, app-info
 parsing, library fetcher, depot downloader, content decryptor, install record
-writer, playtime) plus the production C decoders (liblzma shim, zstd educational
-decoder, zip chunks) into one AddressSanitizer executable, with three small
+writer, playtime) plus the production C decoders (liblzma shim, Zstandard's
+single-file decoder, zip chunks) into one AddressSanitizer executable, with three small
 stand-ins for Apple frameworks (CommonCrypto on OpenSSL, Compression, zlib) and a
 scripted Steam connection (`SteamCMSession`), and runs it:
 
@@ -88,7 +88,7 @@ library_swift = [
     'SwiftSteam/Content/DepotManifest.swift', 'SwiftSteam/Content/SteamLANPeer.swift', 'SwiftSteam/Library/SteamAppInfo.swift',
     'SwiftSteam/Library/SteamLibraryFetcher.swift', 'SwiftSteam/Install/AppManifestWriter.swift']
 c_files = ['SwiftSteam/chunk_zip.c', 'SwiftSteam/chunk_zip.h', 'SwiftSteam/lzma_shim.c', 'SwiftSteam/lzma_shim.h',
-           'SwiftSteam/zstd_edu.c', 'SwiftSteam/zstd_edu.h']
+           'SwiftSteam/zstd_shim.c', 'SwiftSteam/zstd_shim.h', 'SwiftSteam/zstddeclib.c']
 project = (root / 'app/Madeira.xcodeproj/project.pbxproj').read_text()
 sources = {p: (app / p).read_text() for p in library_swift}
 for path, text in sources.items():
@@ -105,12 +105,16 @@ for path in c_files:
 require('liblzma.tbd in Frameworks' in project, 'liblzma is linked (the system library; nothing is bundled)')
 bridging = (app / 'Madeira-Bridging-Header.h').read_text()
 require('#import "SwiftSteam/lzma_shim.h"' in bridging, 'the bridging header imports the decoders')
-zstd = (steam / 'zstd_edu.c').read_text()
-require('Copyright (c) Meta Platforms, Inc. and affiliates.' in zstd.split('\n', 3)[1] + zstd.split('\n', 3)[2] and
-        'BSD-style license' in zstd[:600], "zstd_edu.c keeps Meta's notice")
+zstd = (steam / 'zstddeclib.c').read_bytes()
+zstd_sha256 = hashlib.sha256(zstd).hexdigest()
+require(zstd_sha256 == '5eb38abe0a7eea13674b312a006df72002d4192f0f0b4d09e6f03fb927a1f3d0' and
+        b'Copyright (c) Meta Platforms, Inc. and affiliates.' in zstd[:600],
+        "zstddeclib.c is the unmodified single-file decoder of zstd 1.5.7, with Meta's notice")
+require(re.search(r'zstddeclib\.c in Sources \*/ = \{[^\n]*COMPILER_FLAGS = "-O2 -w"', project) is not None,
+        'zstddeclib.c is optimised although the app ships unoptimised (4 times slower at -O0)')
 require((root / 'LICENSES/ZSTD-BSD.txt').is_file(), 'the BSD licence text of the zstd decoder is in LICENSES/')
 notices = (root / 'THIRD-PARTY-NOTICES.md').read_text()
-require('zstd_edu.c' in notices and 'ZSTD-BSD.txt' in notices, 'THIRD-PARTY-NOTICES.md lists the zstd decoder and its licence text')
+require('zstddeclib.c' in notices and zstd_sha256 in notices and 'ZSTD-BSD.txt' in notices, 'THIRD-PARTY-NOTICES.md lists the zstd decoder and its licence text')
 
 # The token path: SteamSignIn's Keychain item is the only one.
 for path in ['SteamOwnedLibrary.swift', 'SteamGames.swift', 'SteamInstall.swift', 'SteamDownloadBackground.swift',
@@ -374,6 +378,28 @@ def shared_depot():
 
 # Known vectors for the decoders (independent of the depot above).
 VEC_PLAIN = data(50000, 7)
+
+
+def vsza(frame):
+    return b'VSZa' + bytes(4) + frame + bytes(15)
+
+
+def zstd_edge_frames():
+    """Frames that a chunk decoder has to accept (value: the decoded bytes) or reject (None)."""
+    from compression import zstd
+    checked = zstd.compress(VEC_PLAIN, options={zstd.CompressionParameter.checksum_flag: 1})
+    magic, raw_block = b'\x28\xb5\x2f\xfd', struct.pack('<I', len(NOTES[:100]) << 3 | 1)[:3] + NOTES[:100]
+    return {
+        'a content checksum that matches': (checked, VEC_PLAIN),
+        'a content checksum that does not match': (checked[:-1] + bytes([checked[-1] ^ 1]), None),
+        'a 2 GB window around 100 bytes': (magic + b'\x00\xa8' + raw_block, NOTES[:100]),
+        'a window over the format limit': (magic + b'\x00\xf8' + raw_block, None),
+        'a declared size of 4 GB': (magic + b'\xa0\xff\xff\xff\xff' + raw_block, None),
+        'a declared size below the content': (magic + b'\x20\x32' + raw_block, None),
+        'bytes after the frame': (checked + b'junk', None),
+    }
+
+
 VEC = {kind: steam_encrypt(KEY_MAIN, container(kind, VEC_PLAIN)).hex() for kind in ['zstd', 'lzma', 'zip']}
 RAW = steam_encrypt(KEY_MAIN, VEC_PLAIN[:1000]).hex()
 
@@ -1030,6 +1056,29 @@ func packageBuffer(apps: [UInt32], depots: [UInt32]) -> Data {
     hostile = Data("VSZa".utf8) + Data(count: 4) + Data([0x28, 0xb5, 0x2f, 0xfd, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff]) + Data(count: 30) + Data(count: 15)
     do { _ = try ContentDecryptor.decompressChunk(compressedData: hostile, expectedSize: 4096); require(false, "a malformed zstd frame is rejected") }
     catch { require(error as? SteamError == .chunkDecodeFailed("vzstd"), "a malformed zstd frame is rejected without ending the process") }
+    for frame in fx["zstdFrames"] as! [[String: String]] {
+        let expected = frame["plain"].map(hexData)
+        let decoded = try? ContentDecryptor.decompressChunk(compressedData: hexData(frame["chunk"]!), expectedSize: plainVector.count)
+        require(decoded == expected, "zstd, \(frame["name"]!): \(expected == nil ? "rejected" : "decoded")")
+    }
+    // Several chunks are decoded at once: good ones stay right next to truncated and bit-flipped ones.
+    let frame = [UInt8](try ContentDecryptor.decryptChunk(encryptedData: hexData(vectors["zstd"]!), depotKey: key).dropFirst(8).dropLast(15))
+    var wrong = [Int32](repeating: 0, count: 400)
+    wrong.withUnsafeMutableBufferPointer { wrong in
+        DispatchQueue.concurrentPerform(iterations: 400) { i in
+            // Exactly sized heap copies, so AddressSanitizer sees any access past either end.
+            var input = i % 4 == 1 ? Array(frame.prefix(frame.count * i / 400)) : frame
+            if i % 4 == 3 { input[(i * 7919) % input.count] ^= UInt8(1 << (i % 8)) }
+            var output = [UInt8](repeating: 0, count: i % 4 == 2 ? plainVector.count - 1 - i : plainVector.count)
+            let n = zstd_safe_decompress(&output, output.count, input, input.count)
+            switch i % 4 {
+            case 0: if n != plainVector.count || !output.elementsEqual(plainVector) { wrong[i] = 1 }
+            case 3: if n > output.count { wrong[i] = 1 }
+            default: if n != -1 { wrong[i] = 1 }
+            }
+        }
+    }
+    require(!wrong.contains(1), "zstd: 400 concurrent decodes, 300 of them hostile, keep to their buffers and their results")
     let noSize = try? ContentDecryptor.decompressChunk(compressedData: Data("VSZa".utf8) + Data(count: 30), expectedSize: 0)
     require(noSize == nil, "zstd without a manifest size is rejected")
 
@@ -1257,7 +1306,7 @@ try:
     if not native:
         compile_c(shim / 'CommonCrypto/cc_shim.c', ['-I', str(shim / 'CommonCrypto')])
         compile_c(shim / 'Compression/compression_shim.c', ['-I', str(shim / 'Compression')])
-    for name in ['zstd_edu.c', 'lzma_shim.c', 'chunk_zip.c']:
+    for name in ['zstddeclib.c', 'zstd_shim.c', 'lzma_shim.c', 'chunk_zip.c']:
         compile_c(steam / name)
 
     (work / 'stubs.swift').write_text(STUBS.replace('RELATIVE_ROOT', relative_root).replace('REASON', reason))
@@ -1320,7 +1369,9 @@ try:
     dead, flaky, good = ContentServer('dead', state), ContentServer('flaky', state), ContentServer('good', state)
     servers = [dead, flaky, good]
     for server in servers: serve(server)
-    fixture = dict(key=KEY_MAIN.hex(), keyShared=KEY_SHARED.hex(), vectorPlain=VEC_PLAIN.hex(), vectors=VEC, rawEncrypted=RAW,
+    fixture = dict(key=KEY_MAIN.hex(), keyShared=KEY_SHARED.hex(), vectorPlain=VEC_PLAIN.hex(), vectors=VEC,
+                   zstdFrames=[dict(name=name, chunk=vsza(frame).hex(), **({'plain': plain.hex()} if plain is not None else {}))
+                               for name, (frame, plain) in zstd_edge_frames().items()], rawEncrypted=RAW,
                    hosts=[dead.url, flaky.url, good.url], requestCode=state.request_code, auth=state.auth,
                    gid1=gid1, gid2=gid2, gidShared=gid_shared, tmp=str(work / 'root'))
 
