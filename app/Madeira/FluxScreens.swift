@@ -134,6 +134,8 @@ struct FluxStoresRoot<Classic: View>: View {
     @ObservedObject private var ea = EALibrary.shared
     @ObservedObject private var amazon = AmazonLibrary.shared
     @ObservedObject private var xbox = XboxLibrary.shared
+    @ObservedObject private var dlsite = DLsiteLibrary.shared
+    @ObservedObject private var jast = JASTLibrary.shared
     @ObservedObject private var readyGames = NewLookGames.shared
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -214,6 +216,8 @@ struct FluxSettingsRoot<Classic: View>: View {
     @AppStorage(FluxLook.key) private var consoleLook = true
     /// The page on the stage; nil is Overview.
     @State private var picked: SettingsPages.Page?
+    @ObservedObject private var irohSetting = IrohSyncSetting.shared
+    @ObservedObject private var irohSync = IrohSync.shared
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
@@ -251,7 +255,10 @@ struct FluxSettingsRoot<Classic: View>: View {
                 if !pages.isEmpty {
                     if let name = group.0 { FluxRailHeader(title: L(name)) }
                     ForEach(pages, id: \.self) { page in
-                        FluxRailRow(id: "fx-set-" + page.key, title: L(page.title), picked: shown == page, action: { picked = page }) {
+                        let badgeValue: String? = page == .saves && irohSetting.on
+                            ? (irohSync.isPaired ? L("Paired") : L("Sync On"))
+                            : nil
+                        FluxRailRow(id: "fx-set-" + page.key, title: L(page.title), value: badgeValue, picked: shown == page, action: { picked = page }) {
                             NewLookBadge(symbol: page.symbol, color: page.color)
                         }
                     }

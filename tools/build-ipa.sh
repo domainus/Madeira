@@ -36,6 +36,7 @@ log "Building Madeira Dock"
 "$ROOT/tools/build/build-fex-ios.sh"
 "$ROOT/build/rppairing-ios/build.sh"
 bash "$ROOT/build/xodus-ios/build.sh"
+bash "$ROOT/build/iroh-sync-ios/build.sh"
 "$ROOT/tools/build/build-freetype-ios.sh"
 
 log "Building GnuTLS stack for iOS"

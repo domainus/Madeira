@@ -31,6 +31,13 @@
 		A1009F01 /* SwiftGameJolt/GameJoltAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2009F01 /* GameJoltAPI.swift */; };
 		A1009F02 /* GameJoltLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2009F02 /* GameJoltLibrary.swift */; };
 		A1007B05 /* ItchGames.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2007B05 /* ItchGames.swift */; };
+		A100D101 /* SwiftDLsite/DLsiteAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = A200D101 /* DLsiteAPI.swift */; };
+		A100D102 /* DLsiteLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = A200D102 /* DLsiteLibrary.swift */; };
+		A100D103 /* DLsiteGames.swift in Sources */ = {isa = PBXBuildFile; fileRef = A200D103 /* DLsiteGames.swift */; };
+		A100D104 /* SwiftJAST/JASTAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = A200D104 /* JASTAPI.swift */; };
+		A100D105 /* JASTLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = A200D105 /* JASTLibrary.swift */; };
+		A100D106 /* JASTGames.swift in Sources */ = {isa = PBXBuildFile; fileRef = A200D106 /* JASTGames.swift */; };
+		A100D201 /* GamePatchRunner.swift in Sources */ = {isa = PBXBuildFile; fileRef = A200D201 /* GamePatchRunner.swift */; };
 		A1BA7701 /* BattleNet.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2BA7701 /* BattleNet.swift */; };
 		A1006A01 /* GOGLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2006A01 /* GOGLibrary.swift */; };
 		A1006A02 /* GOGGames.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2006A02 /* GOGGames.swift */; };
@@ -167,6 +174,10 @@
 		B1000061 /* AppleSignIn.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2000061 /* AppleSignIn.swift */; };
 		B1000041 /* libmadeira_rppairing.a in Frameworks */ = {isa = PBXBuildFile; fileRef = B2000041 /* libmadeira_rppairing.a */; };
 		B1000043 /* libmadeira_xodus.a in Frameworks */ = {isa = PBXBuildFile; fileRef = B2000043 /* libmadeira_xodus.a */; };
+		B100D101 /* IrohSavePaths.swift in Sources */ = {isa = PBXBuildFile; fileRef = B200D101 /* IrohSavePaths.swift */; };
+		B100D102 /* IrohSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = B200D102 /* IrohSync.swift */; };
+		B100D103 /* IrohSyncViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = B200D103 /* IrohSyncViews.swift */; };
+		B100D104 /* libmadeira_iroh.a in Frameworks */ = {isa = PBXBuildFile; fileRef = B200D104 /* libmadeira_iroh.a */; };
 		B1000004 /* madeira-jit.js in Resources */ = {isa = PBXBuildFile; fileRef = B2000004 /* madeira-jit.js */; };
 		B100CA02 /* Give-to-Claude-with-log-and-cfg.txt in Resources */ = {isa = PBXBuildFile; fileRef = B200CA02 /* Give-to-Claude-with-log-and-cfg.txt */; };
 		B100CA12 /* run-status.json in Resources */ = {isa = PBXBuildFile; fileRef = B200CA12 /* run-status.json */; };
@@ -401,6 +412,13 @@
 		A2009F01 /* GameJoltAPI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SwiftGameJolt/GameJoltAPI.swift"; sourceTree = "<group>"; };
 		A2009F02 /* GameJoltLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "GameJoltLibrary.swift"; sourceTree = "<group>"; };
 		A2007B05 /* ItchGames.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ItchGames.swift"; sourceTree = "<group>"; };
+		A200D101 /* DLsiteAPI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SwiftDLsite/DLsiteAPI.swift"; sourceTree = "<group>"; };
+		A200D102 /* DLsiteLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "DLsiteLibrary.swift"; sourceTree = "<group>"; };
+		A200D103 /* DLsiteGames.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "DLsiteGames.swift"; sourceTree = "<group>"; };
+		A200D104 /* JASTAPI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SwiftJAST/JASTAPI.swift"; sourceTree = "<group>"; };
+		A200D105 /* JASTLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "JASTLibrary.swift"; sourceTree = "<group>"; };
+		A200D106 /* JASTGames.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "JASTGames.swift"; sourceTree = "<group>"; };
+		A200D201 /* GamePatchRunner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "GamePatchRunner.swift"; sourceTree = "<group>"; };
 		A2BA7701 /* BattleNet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "BattleNet.swift"; sourceTree = "<group>"; };
 		A2006A01 /* GOGLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "GOGLibrary.swift"; sourceTree = "<group>"; };
 		A2006A02 /* GOGGames.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "GOGGames.swift"; sourceTree = "<group>"; };
@@ -553,6 +571,11 @@
 		B2000042 /* MadeiraRPPairing.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = MadeiraRPPairing.h; sourceTree = "<group>"; };
 		B2000043 /* libmadeira_xodus.a */ = {isa = PBXFileReference; lastKnownFileType = archive.ar; path = libmadeira_xodus.a; sourceTree = "<group>"; };
 		B2000044 /* MadeiraXodus.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = MadeiraXodus.h; sourceTree = "<group>"; };
+		B200D101 /* IrohSavePaths.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "IrohSavePaths.swift"; sourceTree = "<group>"; };
+		B200D102 /* IrohSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "IrohSync.swift"; sourceTree = "<group>"; };
+		B200D103 /* IrohSyncViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "IrohSyncViews.swift"; sourceTree = "<group>"; };
+		B200D104 /* libmadeira_iroh.a */ = {isa = PBXFileReference; lastKnownFileType = archive.ar; path = libmadeira_iroh.a; sourceTree = "<group>"; };
+		B200D105 /* MadeiraIroh.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = MadeiraIroh.h; sourceTree = "<group>"; };
 		B2000004 /* madeira-jit.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; path = "madeira-jit.js"; sourceTree = "<group>"; };
 		B200CA02 /* Give-to-Claude-with-log-and-cfg.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "Give-to-Claude-with-log-and-cfg.txt"; sourceTree = "<group>"; };
 		B200CA12 /* run-status.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "run-status.json"; sourceTree = "<group>"; };
@@ -749,6 +772,7 @@
 				A1000093 /* libgmp.a in Frameworks */,
 				B1000041 /* libmadeira_rppairing.a in Frameworks */,
 				B1000043 /* libmadeira_xodus.a in Frameworks */,
+				B100D104 /* libmadeira_iroh.a in Frameworks */,
 				A1000300 /* VideoToolbox.framework in Frameworks */,
 				A1000301 /* CoreMedia.framework in Frameworks */,
 				A1000302 /* CoreVideo.framework in Frameworks */,
@@ -815,6 +839,17 @@
 				A2009F01 /* GameJoltAPI.swift */,
 				A2009F02 /* GameJoltLibrary.swift */,
 				A2007B05 /* ItchGames.swift */,
+				A200D101 /* DLsiteAPI.swift */,
+				A200D102 /* DLsiteLibrary.swift */,
+				A200D103 /* DLsiteGames.swift */,
+				A200D104 /* JASTAPI.swift */,
+				A200D105 /* JASTLibrary.swift */,
+				A200D106 /* JASTGames.swift */,
+				A200D201 /* GamePatchRunner.swift */,
+				B200D101 /* IrohSavePaths.swift */,
+				B200D102 /* IrohSync.swift */,
+				B200D103 /* IrohSyncViews.swift */,
+				B200D105 /* MadeiraIroh.h */,
 				A2BA7701 /* BattleNet.swift */,
 				A2006A01 /* GOGLibrary.swift */,
 				A2006A02 /* GOGGames.swift */,
@@ -1132,6 +1167,7 @@
 				A2000093 /* libgmp.a */,
 				B2000041 /* libmadeira_rppairing.a */,
 				B2000043 /* libmadeira_xodus.a */,
+				B200D104 /* libmadeira_iroh.a */,
 				A2000300 /* VideoToolbox.framework */,
 				A2000301 /* CoreMedia.framework */,
 				A2000302 /* CoreVideo.framework */,
@@ -1406,6 +1442,16 @@
 				A1009F01 /* SwiftGameJolt/GameJoltAPI.swift in Sources */,
 				A1009F02 /* GameJoltLibrary.swift in Sources */,
 				A1007B05 /* ItchGames.swift in Sources */,
+				A100D101 /* SwiftDLsite/DLsiteAPI.swift in Sources */,
+				A100D102 /* DLsiteLibrary.swift in Sources */,
+				A100D103 /* DLsiteGames.swift in Sources */,
+				A100D104 /* SwiftJAST/JASTAPI.swift in Sources */,
+				A100D105 /* JASTLibrary.swift in Sources */,
+				A100D106 /* JASTGames.swift in Sources */,
+				A100D201 /* GamePatchRunner.swift in Sources */,
+				B100D101 /* IrohSavePaths.swift in Sources */,
+				B100D102 /* IrohSync.swift in Sources */,
+				B100D103 /* IrohSyncViews.swift in Sources */,
 				A1BA7701 /* BattleNet.swift in Sources */,
 				A1006A01 /* GOGLibrary.swift in Sources */,
 				A1006A02 /* GOGGames.swift in Sources */,
@@ -1732,7 +1778,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
-				"OTHER_LDFLAGS[sdk=iphoneos*]" = ("$(inherited)", "-framework", "MetalFX", "$(MADEIRA_VULKAN_LDFLAGS)");
+				"OTHER_LDFLAGS[sdk=iphoneos*]" = ("$(inherited)", "-framework", "MetalFX", "$(MADEIRA_VULKAN_LDFLAGS)", "-framework", SystemConfiguration, "-lresolv");
 				CODE_SIGN_ENTITLEMENTS = Madeira/Madeira.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
@@ -1785,7 +1831,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
-				"OTHER_LDFLAGS[sdk=iphoneos*]" = ("$(inherited)", "-framework", "MetalFX", "$(MADEIRA_VULKAN_LDFLAGS)");
+				"OTHER_LDFLAGS[sdk=iphoneos*]" = ("$(inherited)", "-framework", "MetalFX", "$(MADEIRA_VULKAN_LDFLAGS)", "-framework", SystemConfiguration, "-lresolv");
 				CODE_SIGN_ENTITLEMENTS = Madeira/Madeira.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 306;

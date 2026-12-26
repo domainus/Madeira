@@ -402,6 +402,8 @@ struct NewLookHints: View {
             EALibrary.shared.$downloads.map { $0.mapValues { "\($0.state)" } }.eraseToAnyPublisher(),
             AmazonLibrary.shared.$downloads.map { $0.mapValues { "\($0.state)" } }.eraseToAnyPublisher(),
             XboxLibrary.shared.$downloads.map { $0.mapValues { "\($0.state)" } }.eraseToAnyPublisher(),
+            DLsiteLibrary.shared.$downloads.map { $0.mapValues { "\($0.state)" } }.eraseToAnyPublisher(),
+            JASTLibrary.shared.$downloads.map { Dictionary(uniqueKeysWithValues: $0.map { ("\($0.key)", "\($0.value.state)") }) }.eraseToAnyPublisher(),
         ]
         stateWatch = Publishers.MergeMany(states.map { $0.removeDuplicates().map { _ in () }.eraseToAnyPublisher() })
             .receive(on: DispatchQueue.main)
@@ -479,6 +481,22 @@ struct NewLookHints: View {
         for (id, d) in xbox.downloads {
             var failure: String?; if case .failed(let m) = d.state { failure = m }
             list.append(Self.row(.xbox, id, xbox.owned.first { $0.id == id }?.title ?? id, queued: d.state == .queued, paused: d.state == .paused,
+                                 failure: failure, fraction: d.progress.fraction, done: d.progress.doneBytes, total: d.progress.totalBytes,
+                                 phase: d.progress.phase.rawValue))
+        }
+        let dlsite = DLsiteLibrary.shared
+        for (id, d) in dlsite.downloads {
+            var failure: String?; if case .failed(let m) = d.state { failure = m }
+            let title = dlsite.owned.first(where: { $0.id == id })?.title ?? dlsite.installed[id]?.title ?? id
+            list.append(Self.row(.dlsite, id, title, queued: d.state == .queued, paused: d.state == .paused,
+                                 failure: failure, fraction: d.progress.fraction, done: d.progress.doneBytes, total: d.progress.totalBytes,
+                                 phase: d.progress.phase.rawValue))
+        }
+        let jast = JASTLibrary.shared
+        for (id, d) in jast.downloads {
+            var failure: String?; if case .failed(let m) = d.state { failure = m }
+            let title = jast.owned.first(where: { $0.id == id })?.title ?? jast.installed[id]?.title ?? "JAST \(id)"
+            list.append(Self.row(.jast, String(id), title, queued: d.state == .queued, paused: d.state == .paused,
                                  failure: failure, fraction: d.progress.fraction, done: d.progress.doneBytes, total: d.progress.totalBytes,
                                  phase: d.progress.phase.rawValue))
         }
@@ -589,6 +607,8 @@ struct NewLookHints: View {
         case .ea: said = EALibrary.shared.error; if said != nil { EALibrary.shared.error = nil }
         case .amazon: said = AmazonLibrary.shared.error; if said != nil { AmazonLibrary.shared.error = nil }
         case .xbox: said = XboxLibrary.shared.error; if said != nil { XboxLibrary.shared.error = nil }
+        case .dlsite: said = DLsiteLibrary.shared.error; if said != nil { DLsiteLibrary.shared.error = nil }
+        case .jast: said = JASTLibrary.shared.error; if said != nil { JASTLibrary.shared.error = nil }
         case .other: said = nil
         }
         return said
@@ -606,6 +626,8 @@ struct NewLookHints: View {
         case .ea: EALibrary.shared.pause(row.key)
         case .amazon: AmazonLibrary.shared.pause(row.key)
         case .xbox: XboxLibrary.shared.pause(row.key)
+        case .dlsite: DLsiteLibrary.shared.pause(row.key)
+        case .jast: if let id = Int(row.key) { JASTLibrary.shared.pause(id) }
         case .other: break
         }
         flipped[row.id] = true; flippedAt[row.id] = Date()
@@ -625,6 +647,8 @@ struct NewLookHints: View {
         case .ea: EALibrary.shared.install(row.key)
         case .amazon: AmazonLibrary.shared.install(row.key)
         case .xbox: XboxLibrary.shared.install(row.key)
+        case .dlsite: DLsiteLibrary.shared.install(row.key)
+        case .jast: if let id = Int(row.key) { JASTLibrary.shared.install(id) }
         case .other: break
         }
         problem = takeError(row.store)
@@ -650,6 +674,8 @@ struct NewLookHints: View {
         case .ea: EALibrary.shared.cancel(row.key)
         case .amazon: AmazonLibrary.shared.cancel(row.key)
         case .xbox: XboxLibrary.shared.cancel(row.key)
+        case .dlsite: DLsiteLibrary.shared.cancel(row.key)
+        case .jast: if let id = Int(row.key) { JASTLibrary.shared.cancel(id) }
         case .other: break
         }
         problem = takeError(row.store)
@@ -909,7 +935,7 @@ struct NewLookDownloadSpeed: View {
 
 /// A store on the Stores tab, and the games you added (Other games).
 enum NewLookStore: String, CaseIterable, Identifiable {
-    case steam, epic, gog, itch, ea, amazon, xbox, other
+    case steam, epic, gog, itch, ea, amazon, xbox, dlsite, jast, other
     var id: String { rawValue }
     var name: String {
         switch self {
@@ -920,6 +946,8 @@ enum NewLookStore: String, CaseIterable, Identifiable {
         case .ea: return "EA app"
         case .amazon: return "Amazon Games"
         case .xbox: return "Xbox"
+        case .dlsite: return "DLsite"
+        case .jast: return "JAST USA"
         case .other: return L("Other games")
         }
     }
@@ -933,6 +961,8 @@ enum NewLookStore: String, CaseIterable, Identifiable {
         case .ea: return "EA"
         case .amazon: return "A"
         case .xbox: return "X"
+        case .dlsite: return "DL"
+        case .jast: return "J"
         case .other: return "+"
         }
     }
@@ -945,6 +975,8 @@ enum NewLookStore: String, CaseIterable, Identifiable {
         case .ea: return Color(red: 0xd2 / 255, green: 0x4a / 255, blue: 0x22 / 255)
         case .amazon: return Color(red: 0x1f / 255, green: 0x72 / 255, blue: 0x9e / 255)
         case .xbox: return Color(red: 0x10 / 255, green: 0x7c / 255, blue: 0x10 / 255)
+        case .dlsite: return Color(red: 0x1e / 255, green: 0x4f / 255, blue: 0xa0 / 255)
+        case .jast: return Color(red: 0xb9 / 255, green: 0x2d / 255, blue: 0x5d / 255)
         case .other: return Color(red: 0x5f / 255, green: 0x63 / 255, blue: 0x6e / 255)
         }
     }
@@ -960,6 +992,8 @@ enum NewLookStore: String, CaseIterable, Identifiable {
         case .ea: return EALibrary.enabled
         case .amazon: return AmazonLibrary.enabled
         case .xbox: return XboxLibrary.enabled
+        case .dlsite: return DLsiteLibrary.enabled
+        case .jast: return JASTLibrary.enabled
         case .other: return true
         }
     }
@@ -973,6 +1007,8 @@ enum NewLookStore: String, CaseIterable, Identifiable {
         case .ea: return EALibrary.shared.signedIn
         case .amazon: return AmazonLibrary.shared.signedIn
         case .xbox: return XboxLibrary.shared.signedIn
+        case .dlsite: return DLsiteLibrary.shared.signedIn
+        case .jast: return JASTLibrary.shared.signedIn
         case .other: return nil
         }
     }
@@ -986,6 +1022,8 @@ enum NewLookStore: String, CaseIterable, Identifiable {
         case .ea: return EALibrary.shared.owned.count
         case .amazon: return AmazonLibrary.shared.owned.count
         case .xbox: return XboxLibrary.shared.owned.count
+        case .dlsite: return DLsiteLibrary.shared.owned.count
+        case .jast: return JASTLibrary.shared.owned.count
         case .other: return 0
         }
     }
@@ -1100,6 +1138,8 @@ struct NewLookStoresPage: View {
     @ObservedObject private var ea = EALibrary.shared
     @ObservedObject private var amazon = AmazonLibrary.shared
     @ObservedObject private var xbox = XboxLibrary.shared
+    @ObservedObject private var dlsite = DLsiteLibrary.shared
+    @ObservedObject private var jast = JASTLibrary.shared
     @ObservedObject private var library = LibraryModel.shared
     @ObservedObject private var readyGames = NewLookGames.shared
     var body: some View {
@@ -1209,6 +1249,8 @@ struct NewLookStorePage: View {
     @ObservedObject private var ea = EALibrary.shared
     @ObservedObject private var amazon = AmazonLibrary.shared
     @ObservedObject private var xbox = XboxLibrary.shared
+    @ObservedObject private var dlsite = DLsiteLibrary.shared
+    @ObservedObject private var jast = JASTLibrary.shared
     @ObservedObject private var library = LibraryModel.shared
     @ObservedObject private var readyGames = NewLookGames.shared
     @ObservedObject private var icons = NewLookStoreIcons.shared
@@ -1289,6 +1331,8 @@ struct NewLookStorePage: View {
         case .ea: EAGamesSection(search: "", layout: "cards", width: width, open: open)
         case .amazon: AmazonGamesSection(search: "", layout: "cards", width: width, open: open)
         case .xbox: XboxGamesSection(search: "", layout: "cards", width: width, open: open)
+        case .dlsite: DLsiteGamesSection(search: "", layout: "cards", width: width, open: open)
+        case .jast: JASTGamesSection(search: "", layout: "cards", width: width, open: open)
         case .other: otherGames
         }
     }
@@ -1582,6 +1626,9 @@ struct NewLookLibraryPage: View {
         if EALibrary.enabled { EALibrary.shared.start(); EALibrary.shared.reconcileSession() }
         if AmazonLibrary.enabled { AmazonLibrary.shared.start(); AmazonLibrary.shared.reconcileSession() }
         if XboxLibrary.enabled { XboxLibrary.shared.start(); XboxLibrary.shared.reconcileSession() }
+        if DLsiteLibrary.enabled { DLsiteLibrary.shared.start(); DLsiteLibrary.shared.reconcileSession() }
+        if JASTLibrary.enabled { JASTLibrary.shared.start(); JASTLibrary.shared.reconcileSession() }
+        IrohSync.shared.start()
     }
 
     /// Which store's games show: Apple's pop-up button (Apple rulebook: one of a few options
@@ -1740,6 +1787,14 @@ extension StorageModel {
         if let key = entry.itchGameID {
             guard let game = ItchLibrary.shared.installed[key] else { return nil }
             return StorageRow(id: "itch-\(key)", title: game.title, detail: "itch.io", bytes: nil, kind: .itch(key), names: [game.title])
+        }
+        if let key = entry.dlsiteWorkID {
+            guard let game = DLsiteLibrary.shared.installed[key] else { return nil }
+            return StorageRow(id: "dlsite-\(key)", title: game.title, detail: "DLsite", bytes: nil, kind: .dlsite(key), names: [game.title])
+        }
+        if let key = entry.jastGameID {
+            guard let game = JASTLibrary.shared.installed[key] else { return nil }
+            return StorageRow(id: "jast-\(key)", title: game.title, detail: "JAST USA", bytes: nil, kind: .jast(key), names: [game.title])
         }
         if let key = xboxKey(entry) {
             return StorageRow(id: "xbox-\(key)", title: entry.title, detail: "Xbox", bytes: nil, kind: .xbox(key), names: [entry.title])
@@ -2051,6 +2106,16 @@ struct LookArtButtonStyle: ViewModifier {
                 found.append(.init(store: .xbox, key: item.id, title: item.title, cover: item.cover))
             }
         }
+        if DLsiteLibrary.enabled, DLsiteLibrary.shared.signedIn {
+            for item in DLsiteGamesRules.items(DLsiteLibrary.shared, search: query) where item.installed == nil && item.owned != nil {
+                found.append(.init(store: .dlsite, key: item.id, title: item.title, cover: item.cover))
+            }
+        }
+        if JASTLibrary.enabled, JASTLibrary.shared.signedIn {
+            for item in JASTGamesRules.items(JASTLibrary.shared, search: query) where item.installed == nil && item.owned != nil {
+                found.append(.init(store: .jast, key: String(item.id), title: item.title, cover: item.cover))
+            }
+        }
         let sorted = found.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
         return Array(sorted.prefix(limit))
     }
@@ -2064,8 +2129,10 @@ struct LookArtButtonStyle: ViewModifier {
     static func settings(_ query: String) -> [SettingsPages.Page] {
         guard !query.isEmpty else { return [] }
         return SettingsPages.groups.flatMap { $0.1 }.filter { page in
-            page.shown && (L(page.title).localizedCaseInsensitiveContains(query) || page.title.localizedCaseInsensitiveContains(query)
-                           || page.blurb.localizedCaseInsensitiveContains(query))
+            let extra = page == .saves ? "iroh p2p peer-to-peer sync unifideck" : ""
+            return page.shown && (L(page.title).localizedCaseInsensitiveContains(query) || page.title.localizedCaseInsensitiveContains(query)
+                           || page.blurb.localizedCaseInsensitiveContains(query)
+                           || extra.localizedCaseInsensitiveContains(query))
         }
     }
 
@@ -2081,6 +2148,8 @@ struct LookArtButtonStyle: ViewModifier {
         case .ea: sheets.eaGame = .init(id: game.key)
         case .amazon: sheets.amazonGame = .init(id: game.key)
         case .xbox: sheets.xboxGame = .init(id: game.key)
+        case .dlsite: sheets.dlsiteGame = .init(id: game.key)
+        case .jast: if let id = Int(game.key) { sheets.jastGame = .init(id: id) }
         case .other: break
         }
         LogStore.shared.log("[new-look] search: opened \(game.id)")
@@ -2283,6 +2352,8 @@ struct NewLookSettingsList: View {
     @ObservedObject private var jit = LibraryJITState.shared
     @ObservedObject private var starter = NewLookJITStart.shared
     @ObservedObject private var games = NewLookGames.shared
+    @ObservedObject private var irohSetting = IrohSyncSetting.shared
+    @ObservedObject private var irohSync = IrohSync.shared
     @State private var playerID: String? = GetHelp.playerID
     @State private var memory: Bool?
     @State private var free: Int64?
@@ -2325,7 +2396,10 @@ struct NewLookSettingsList: View {
                 if !pages.isEmpty {
                     Section {
                         ForEach(pages, id: \.self) { page in
-                            NewLookLinkRow(id: "set-" + page.key, title: L(page.title), action: { open(page) }) {
+                            let badgeValue: String? = page == .saves && irohSetting.on
+                                ? (irohSync.isPaired ? L("Paired") : L("Sync On"))
+                                : nil
+                            NewLookLinkRow(id: "set-" + page.key, title: L(page.title), value: badgeValue, action: { open(page) }) {
                                 NewLookBadge(symbol: page.symbol, color: page.color)
                             }
                         }
@@ -2503,7 +2577,7 @@ struct LibraryReadyGame: Identifiable {
         LibraryModel.shared.entries.filter { entry in
             entry.desktop != true && entry.listedInLibrary && entry.steamAppID == nil && entry.epicAppName == nil
                 && entry.gogProductID == nil && entry.itchGameID == nil && entry.eaOfferID == nil
-                && entry.amazonProductID == nil
+                && entry.amazonProductID == nil && entry.dlsiteWorkID == nil && entry.jastGameID == nil
         }
     }
 
@@ -2544,6 +2618,16 @@ struct LibraryReadyGame: Identifiable {
         if XboxLibrary.enabled {
             for (pid, game) in XboxLibrary.shared.installed where XboxLibrary.shared.downloads[pid] == nil {
                 games.append(.init(id: "xbox:" + pid, entry: library.xboxEntry(game), store: "Xbox"))
+            }
+        }
+        if DLsiteLibrary.enabled {
+            for (workID, game) in DLsiteLibrary.shared.installed where DLsiteLibrary.shared.downloads[workID] == nil {
+                games.append(.init(id: "dlsite:" + workID, entry: library.dlsiteEntry(game), store: "DLsite"))
+            }
+        }
+        if JASTLibrary.enabled {
+            for (gameID, game) in JASTLibrary.shared.installed where JASTLibrary.shared.downloads[gameID] == nil {
+                games.append(.init(id: "jast:\(gameID)", entry: library.jastEntry(game), store: "JAST USA"))
             }
         }
         // The games you added.
@@ -2597,6 +2681,10 @@ struct LibraryReadyGame: Identifiable {
         changes.append(AmazonLibrary.shared.$downloads.map { Set($0.keys) }.removeDuplicates().map { _ in () }.eraseToAnyPublisher())
         changes.append(XboxLibrary.shared.$installed.map { Set($0.keys) }.removeDuplicates().map { _ in () }.eraseToAnyPublisher())
         changes.append(XboxLibrary.shared.$downloads.map { Set($0.keys) }.removeDuplicates().map { _ in () }.eraseToAnyPublisher())
+        changes.append(DLsiteLibrary.shared.$installed.map { Set($0.keys) }.removeDuplicates().map { _ in () }.eraseToAnyPublisher())
+        changes.append(DLsiteLibrary.shared.$downloads.map { Set($0.keys) }.removeDuplicates().map { _ in () }.eraseToAnyPublisher())
+        changes.append(JASTLibrary.shared.$installed.map { Set($0.keys) }.removeDuplicates().map { _ in () }.eraseToAnyPublisher())
+        changes.append(JASTLibrary.shared.$downloads.map { Set($0.keys) }.removeDuplicates().map { _ in () }.eraseToAnyPublisher())
         // LibraryModel and SteamOwnedLibrary are not main-actor classes: hop to the main queue first.
         Publishers.MergeMany(changes)
             .receive(on: DispatchQueue.main)
@@ -2902,6 +2990,12 @@ final class NewLookBackWatch: UIGestureRecognizer {
             XboxLibrary.shared.$owned.map(\.count).removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
             XboxLibrary.shared.$signedIn.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
             keys(XboxLibrary.shared.$downloads),
+            DLsiteLibrary.shared.$owned.map(\.count).removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
+            DLsiteLibrary.shared.$signedIn.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
+            keys(DLsiteLibrary.shared.$downloads),
+            JASTLibrary.shared.$owned.map(\.count).removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
+            JASTLibrary.shared.$signedIn.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
+            keys(JASTLibrary.shared.$downloads),
         ]
         // Some of these are not main-actor classes: hop to the main queue first.
         Publishers.MergeMany(changes)
@@ -2976,6 +3070,18 @@ final class NewLookBackWatch: UIGestureRecognizer {
                                 downloading: XboxLibrary.shared.downloads[item.id] != nil, partial: item.installed != nil))
             }
         }
+        if DLsiteLibrary.enabled, DLsiteLibrary.shared.signedIn || !DLsiteLibrary.shared.downloads.isEmpty {
+            for item in DLsiteGamesRules.items(DLsiteLibrary.shared, search: "") where !seen.contains("dlsite:" + item.id) {
+                rows.append(Row(id: "dlsite:" + item.id, store: .dlsite, key: item.id, title: item.title, cover: item.cover,
+                                downloading: DLsiteLibrary.shared.downloads[item.id] != nil, partial: item.installed != nil))
+            }
+        }
+        if JASTLibrary.enabled, JASTLibrary.shared.signedIn || !JASTLibrary.shared.downloads.isEmpty {
+            for item in JASTGamesRules.items(JASTLibrary.shared, search: "") where !seen.contains("jast:\(item.id)") {
+                rows.append(Row(id: "jast:\(item.id)", store: .jast, key: String(item.id), title: item.title, cover: item.cover,
+                                downloading: JASTLibrary.shared.downloads[item.id] != nil, partial: item.installed != nil))
+            }
+        }
         self.rows = rows
         // Only a store that needs you: signed out with games of it here, or Steam's list could not be
         // fetched (a store you never use, signed out, is no warning: review finding 6).
@@ -3024,6 +3130,9 @@ struct NewLookStoreSheetHost: ViewModifier {
         case .ea: EAGameSheet(offerID: game.key, open: opened)
         case .amazon: AmazonGameSheet(productID: game.key, open: opened)
         case .xbox: XboxGameSheet(productId: game.key, open: opened)
+        case .dlsite: DLsiteGameSheet(workID: game.key, open: opened)
+        case .jast:
+            if let id = Int(game.key) { JASTGameSheet(gameID: id, open: opened) }
         case .other: EmptyView()
         }
     }
@@ -3448,6 +3557,8 @@ private struct StockStoreRowProgress: View {
         case .ea: EAProgress(id: key)
         case .amazon: AmazonProgress(id: key)
         case .xbox: XboxProgress(id: key)
+        case .dlsite: DLsiteProgress(id: key)
+        case .jast: JASTProgress(id: Int(key) ?? 0)
         case .other: EmptyView()
         }
     }
@@ -3484,6 +3595,16 @@ private struct StockStoreRowProgress: View {
     private struct XboxProgress: View {
         let id: String
         @ObservedObject private var library = XboxLibrary.shared
+        var body: some View { StockProgressBar(fraction: library.downloads[id]?.progress.fraction) }
+    }
+    private struct DLsiteProgress: View {
+        let id: String
+        @ObservedObject private var library = DLsiteLibrary.shared
+        var body: some View { StockProgressBar(fraction: library.downloads[id]?.progress.fraction) }
+    }
+    private struct JASTProgress: View {
+        let id: Int
+        @ObservedObject private var library = JASTLibrary.shared
         var body: some View { StockProgressBar(fraction: library.downloads[id]?.progress.fraction) }
     }
 }

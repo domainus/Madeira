@@ -390,6 +390,13 @@ jobs:
           key: plan19-${{ steps.sdk.outputs.rust }}-xodus-${{ hashFiles('build/xodus-ios/**', '.cargo/**', 'rust-toolchain', 'rust-toolchain.toml') }}
           path: |
             app/Madeira/libmadeira_xodus.a
+      - id: cache-iroh
+        uses: actions/cache@v4
+        with:
+          key: plan19-${{ steps.sdk.outputs.rust }}-iroh-${{ hashFiles('build/iroh-sync-ios/**', 'build/rppairing-ios/Cargo.lock', 'build/xodus-ios/Cargo.lock', '.cargo/**', 'rust-toolchain', 'rust-toolchain.toml') }}
+          path: |
+            app/Madeira/libmadeira_iroh.a
+            app/Madeira/legal/LICENSES-iroh-crates.txt
       - uses: actions/cache@v4
         with:
           key: plan19-${{ steps.sdk.outputs.key }}-wine-host-${{ steps.pins.outputs.wine }}-${{ hashFiles('tools/build/build-wine.sh', 'tools/build/setup-llvm-mingw.sh') }}

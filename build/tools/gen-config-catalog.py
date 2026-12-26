@@ -252,6 +252,19 @@ OVERLAY = {
     # (amazon-games) app/Madeira/AmazonLibrary.swift.
     "env.MADEIRA_AMAZON": {"category": "App & front end", "title": "Amazon Games: sign-in, library and downloads", "kind": "bool", "default": "1",
                 "note": "Default on. Amazon Games in Stores and Settings: sign in on Amazon's own page, see the account's games, install, update and repair them into C:\\Amazon. Installed games start like any other and need no sign-in. 0: no Amazon Games anywhere; installed files stay."},
+    # (dlsite-store) app/Madeira/DLsiteLibrary.swift.
+    "env.MADEIRA_DLSITE": {"category": "App & front end", "title": "DLsite: sign-in, library and downloads", "kind": "bool", "default": "1",
+                "note": "Default on. DLsite in Stores and Settings: sign in on DLsite's own login page, browse purchased Windows PC games, and install them into C:\\DLsite. Installed games start without a sign-in. 0: hides DLsite; installed files stay."},
+    # (jast-store) app/Madeira/JASTLibrary.swift.
+    "env.MADEIRA_JAST": {"category": "App & front end", "title": "JAST USA: sign-in, library and downloads", "kind": "bool", "default": "1",
+                "note": "Default on. JAST USA in Stores and Settings: sign in with your JAST USA account, browse purchased Windows games, and install them into C:\\JAST. Installed games start without a sign-in. 0: hides JAST USA; installed files stay."},
+    # (iroh-sync) app/Madeira/IrohSync.swift.
+    "env.MADEIRA_IROH_SYNC": {"category": "App & front end", "title": "Peer-to-peer save sync (iroh / Unifideck)", "kind": "bool", "default": "0",
+                "note": "Unifideck-compatible iroh P2P save sync (Settings › Saves and backups)."},
+    "env.MADEIRA_IROH_AUTO_PULL": {"category": "App & front end", "title": "Peer-to-peer save sync: auto-pull on launch", "kind": "bool", "default": "1",
+                "note": "Auto-pull newer peer saves via iroh before launching a game when paired."},
+    "env.MADEIRA_IROH_AUTO_PUSH": {"category": "App & front end", "title": "Peer-to-peer save sync: auto-push on exit", "kind": "bool", "default": "0",
+                "note": "Auto-push newer local saves via iroh after a game session ends when paired."},
     # (gamejolt-library) app/Madeira/GameJoltLibrary.swift.
     "env.MADEIRA_GAMEJOLT": {"category": "App & front end", "title": "Game Jolt: add a game by its link", "kind": "bool", "default": "1",
                 "note": "Default on. Settings > Game Jolt > Add a game: paste a Game Jolt link, Madeira downloads the game's Windows build and adds it under Other games (no sign-in, no credentials). 0: no Game Jolt page."},

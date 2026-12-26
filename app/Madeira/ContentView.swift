@@ -2750,6 +2750,8 @@ struct ContentView: View {
             case .eaSignIn: EASignInView()
             case .amazonSignIn: AmazonSignInView()
             case .xboxSignIn: XboxSignInView()
+            case .dlsiteSignIn: DLsiteSignInView()
+            case .jastSignIn: JASTSignInView()
             case .dock: MadeiraDockView { startDock($0, compactPool: $1) }
             case .allSettings: AllSettingsView()
             case .storageDelete: EmptyView()
@@ -3171,7 +3173,9 @@ struct ContentView: View {
                 || entry.gogProductID.map({ GOGLibrary.shared.downloads[$0] != nil || GOGLibrary.shared.updateUnfinished($0) }) == true
                 || entry.eaOfferID.map({ EALibrary.shared.downloads[$0] != nil || EALibrary.shared.updateUnfinished($0) }) == true
                 || entry.amazonProductID.map({ AmazonLibrary.shared.downloads[$0] != nil }) == true
-                || entry.itchGameID.map({ ItchLibrary.shared.downloads[$0] != nil }) == true {
+                || entry.itchGameID.map({ ItchLibrary.shared.downloads[$0] != nil }) == true
+                || entry.dlsiteWorkID.map({ DLsiteLibrary.shared.downloads[$0] != nil }) == true
+                || entry.jastGameID.map({ JASTLibrary.shared.downloads[$0] != nil }) == true {
                 LogStore.shared.log("[shortcut] \(exe) has an unfinished download: not started", level: .error)
                 library.error = L("This game's download has not finished. Resume it and wait for it to complete before playing.")
                 return
@@ -3440,7 +3444,7 @@ struct ContentView: View {
     /// (LibraryEntry.wineLinuxEpicProgram). Only Epic games for now.
     private func startWineLinuxEntry(_ entry: LibraryEntry) {
         // (engine-choice) GOG, itch.io and Amazon games start like a game added by hand: no store sign-in is needed.
-        if entry.isAddedByHand || entry.gogProductID != nil || entry.itchGameID != nil || entry.amazonProductID != nil { startWineLinuxCustomEntry(entry); return }
+        if entry.isAddedByHand || entry.gogProductID != nil || entry.itchGameID != nil || entry.amazonProductID != nil || entry.dlsiteWorkID != nil || entry.jastGameID != nil { startWineLinuxCustomEntry(entry); return }
         if entry.eaOfferID != nil { startWineLinuxEAEntry(entry); return }
         if ObeliskLinuxSteam.handles(entry.steamAppID) { startWineLinuxSteamEntry(entry); return }   // (linux-steam-start)
         guard let app = entry.epicAppName, let record = EpicLibrary.shared.installed[app] else {
@@ -3563,7 +3567,7 @@ struct ContentView: View {
     /// (EpicLibrary.launchArguments), for this launch only. An EA game first gets its
     /// licence, the EA app's environment and Madeira's stand-in for the EA app's local
     /// service (EALibrary.prepareLaunch); every other launch starts without that environment.
-    private func startLibraryEntry(_ entry: LibraryEntry, epicReady: Bool = false, eaReady: Bool = false, xboxReady: Bool = false) {
+    private func startLibraryEntry(_ entry: LibraryEntry, epicReady: Bool = false, eaReady: Bool = false, xboxReady: Bool = false, irohReady: Bool = false) {
         // A store's sign-in or licence takes a while, and another Play may have started a game meanwhile.
         guard !StartStopClean.on || library.current == nil && wine_process_is_running() == 0 && wineserver_is_running() == 0 else {
             LogStore.shared.log("[launch-preflight] \(entry.title) not started: a game already started while it was getting ready")
@@ -3575,6 +3579,19 @@ struct ContentView: View {
         }
         guard !GOGCloud.shared.isBusy else {
             library.error = "Wait for GOG cloud save sync to finish before starting a game."
+            return
+        }
+        guard !IrohSync.shared.isBusy else {
+            library.error = "Wait for peer-to-peer save sync to finish before starting a game."
+            return
+        }
+        let isPatch = GamePatchRunner.isPatchEntry(entry)
+        if !isPatch, IrohSyncSetting.shared.on, IrohSyncSetting.shared.autoPull, IrohSync.shared.isPaired,
+           entry.desktop != true, !irohReady {
+            Task { @MainActor in
+                await IrohSync.shared.prepareLaunch(for: entry)
+                startLibraryEntry(entry, epicReady: epicReady, eaReady: eaReady, xboxReady: xboxReady, irohReady: true)
+            }
             return
         }
         // A move may have begun while the start waited for JIT or a drive.
@@ -3594,7 +3611,7 @@ struct ContentView: View {
             Task { @MainActor in
                 do {
                     try await XboxLibrary.shared.unlockForLaunch(entry)
-                    startLibraryEntry(entry, epicReady: epicReady, eaReady: eaReady, xboxReady: true)
+                    startLibraryEntry(entry, epicReady: epicReady, eaReady: eaReady, xboxReady: true, irohReady: irohReady)
                 } catch {
                     LogStore.shared.log("[xbox-launch] product=\(product) not started: \(error.localizedDescription)", level: .error)
                     library.error = "This Xbox game was not started because its licence could not be checked with your Xbox account: \(error.localizedDescription)"
@@ -3606,7 +3623,7 @@ struct ContentView: View {
             Task { @MainActor in
                 do {
                     try await EALibrary.shared.prepareLaunch(entry)
-                    startLibraryEntry(entry, epicReady: epicReady, eaReady: true, xboxReady: xboxReady)
+                    startLibraryEntry(entry, epicReady: epicReady, eaReady: true, xboxReady: xboxReady, irohReady: irohReady)
                 } catch {
                     LogStore.shared.log("[ea-launch] offer=\(offer) not started: \(error.localizedDescription)", level: .error)
                     library.error = "This EA game could not be prepared: \(error.localizedDescription)"
@@ -3619,7 +3636,7 @@ struct ContentView: View {
                 do {
                     let arguments = try await EpicLibrary.shared.launchArguments(appName: app)
                     LibraryEntry.setTransientArguments(arguments, for: entry.id)
-                    startLibraryEntry(entry, epicReady: true, xboxReady: xboxReady)
+                    startLibraryEntry(entry, epicReady: true, eaReady: eaReady, xboxReady: xboxReady, irohReady: irohReady)
                 } catch {
                     LogStore.shared.log("[epic-launch] app=\(app) not started: no sign-in arguments", level: .error)
                     library.error = "This Epic game could not get its sign-in from Epic: \(error.localizedDescription)"
@@ -3629,7 +3646,7 @@ struct ContentView: View {
         }
         guard jitReadyForLaunch(inLibrary: true, entry: entry.id, then: {
             // JIT can take longer than an unlocked Xbox game stays unlocked without a session (2 minutes).
-            startLibraryEntry(asStored(entry), epicReady: true, eaReady: true, xboxReady: XboxLibrary.shared.isUnlocked(entry))
+            startLibraryEntry(asStored(entry), epicReady: true, eaReady: true, xboxReady: XboxLibrary.shared.isUnlocked(entry), irohReady: true)
         }) else { return }
         // ml2021: Big Picture's batch exists only once written; the preflight checks the file.
         if entry.bigPicture == true, !LibraryEntry.writeBigPictureBatch() {
@@ -3688,7 +3705,7 @@ struct ContentView: View {
             : entry.launchWindowsPath.split(separator: "\\").last.map(String.init) ?? entry.launchWindowsPath
         LogStore.shared.startSessionLog(program: program)
         HardwareInput.shared.gameSessionStarted()
-        library.begin(entry)
+        library.begin(entry, remember: !isPatch)
         runWineFullSequence(profile: entry)
     }
 
@@ -3760,6 +3777,8 @@ struct ContentView: View {
         EpicLibrary.shared.sessionChanged(active: true)
         EALibrary.shared.sessionChanged(active: true)
         AmazonLibrary.shared.sessionChanged(active: true)
+        DLsiteLibrary.shared.sessionChanged(active: true)
+        JASTLibrary.shared.sessionChanged(active: true)
         /* ml1095: one config file. Written once from any legacy madeira-*.txt. */
         MadeiraConfig.migrateLegacy { self.logStore.log($0) }
         MadeiraConfig.deleteLegacyFiles { self.logStore.log($0) }   /* ml1096: the old files go once the cfg exists */

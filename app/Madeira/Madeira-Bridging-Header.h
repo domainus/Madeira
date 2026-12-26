@@ -18,6 +18,8 @@
 #import "MadeiraRPPairing.h"
 // Xbox / Xodus auth, library, and MSIXVC downloader (build/xodus-ios, XboxLibrary.swift).
 #import "MadeiraXodus.h"
+// Unifideck-compatible iroh P2P save sync (build/iroh-sync-ios, IrohSync.swift).
+#import "MadeiraIroh.h"
 // madeira-bcd: the bundled prefix template, read by the Dock's Reset (DockReset.swift).
 #include "PrefixExtractor.h"
 #include "MadeiraTsoProbe.h"

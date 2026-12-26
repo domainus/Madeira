@@ -441,6 +441,12 @@ struct LibraryEntry: Codable, Identifiable {
     /// An Amazon Games game (AmazonLibrary.swift): its product id. `relativePath` is then
     /// its program inside C:\Amazon; it starts like a program added by hand.
     var amazonProductID: String?
+    /// A DLsite work (DLsiteLibrary.swift): its product id ("RJ01234567", "VJ...").
+    /// `relativePath` is then its program inside C:\DLsite.
+    var dlsiteWorkID: String?
+    /// A JAST USA game (JASTLibrary.swift): its game id. `relativePath` is then its
+    /// program inside C:\JAST.
+    var jastGameID: Int?
     /// An Epic game with an official way to start without anti-cheat
     /// (epicAntiCheatOffProgram): nil or true starts that program.
     /// The anti-cheat cannot run in Wine on iOS, so on is the default.
@@ -459,6 +465,7 @@ struct LibraryEntry: Codable, Identifiable {
         }
         return same(\.steamAppID) || same(\.gogProductID) || same(\.itchGameID) || same(\.epicAppName)
             || same(\.eaOfferID) || same(\.amazonProductID) || same(\.xboxProductID)
+            || same(\.dlsiteWorkID) || same(\.jastGameID)
     }
     /// (epic-program-1) Per game, off by default: `env.MADEIRA_EPIC_PROGRAM = FalloutNV.exe` in an Epic
     /// game's own config starts that program (a file name, or a path below the folder of the program
@@ -564,22 +571,25 @@ struct LibraryEntry: Codable, Identifiable {
     /// A game added by hand (no store): it may run under Wine Linux too (local test build).
     var isAddedByHand: Bool {
         desktop != true && steamAppID == nil && epicAppName == nil && gogProductID == nil
-            && itchGameID == nil && eaOfferID == nil && amazonProductID == nil && !isBatch
+            && itchGameID == nil && eaOfferID == nil && amazonProductID == nil
+            && dlsiteWorkID == nil && jastGameID == nil && !isBatch
     }
-    /// The Linux prefix key of a game added by hand, or from GOG, itch.io or Amazon (ObeliskLinuxSession.gameHome).
+    /// The Linux prefix key of a game added by hand, or from GOG, itch.io, Amazon, DLsite or JAST USA (ObeliskLinuxSession.gameHome).
     var wineLinuxCustomKey: String {
         if let gogProductID { return "gog-" + gogProductID }
         if let itchGameID { return "itch-\(itchGameID)" }
         if let amazonProductID { return "amazon-" + AmazonInstall.tag(amazonProductID) }
+        if let dlsiteWorkID { return "dlsite-" + dlsiteWorkID }
+        if let jastGameID { return "jast-\(jastGameID)" }
         return "custom-" + id.uuidString
     }
     /// A game added by hand, split for Wine Linux: the game's top folder under drive_c
     /// (mounted read-only at /opt/game) and the program inside it. The top folder is the
-    /// first folder under C:\, or the second one under Program Files, Games, GOG Games, itch, Amazon or users.
+    /// first folder under C:\, or the second one under Program Files, Games, GOG Games, itch, Amazon, DLsite, JAST or users.
     var wineLinuxCustomFolderAndProgram: (folder: String, program: String)? {
         let parts = relativePath.split(separator: "/").map(String.init)
         guard parts.count >= 2 else { return nil }
-        let nested = ["program files", "program files (x86)", "games", "gog games", "itch", "amazon", "users"].contains(parts[0].lowercased())
+        let nested = ["program files", "program files (x86)", "games", "gog games", "itch", "amazon", "dlsite", "jast", "users"].contains(parts[0].lowercased())
         let depth = nested && parts.count >= 3 ? 2 : 1
         return (parts[..<depth].joined(separator: "/"), parts[depth...].joined(separator: "/"))
     }
@@ -1851,7 +1861,9 @@ final class LibraryModel: ObservableObject {
             next.firstIndex(where: { entry.epicAppName != nil && $0.epicAppName == entry.epicAppName }) ??
             next.firstIndex(where: { entry.eaOfferID != nil && $0.eaOfferID == entry.eaOfferID }) ??
             next.firstIndex(where: { entry.amazonProductID != nil && $0.amazonProductID == entry.amazonProductID }) ??
-            next.firstIndex(where: { entry.xboxProductID != nil && $0.xboxProductID == entry.xboxProductID }) {
+            next.firstIndex(where: { entry.xboxProductID != nil && $0.xboxProductID == entry.xboxProductID }) ??
+            next.firstIndex(where: { entry.dlsiteWorkID != nil && $0.dlsiteWorkID == entry.dlsiteWorkID }) ??
+            next.firstIndex(where: { entry.jastGameID != nil && $0.jastGameID == entry.jastGameID }) {
             // A copy of the game taken before it was last started (a game page left open, a
             // list's snapshot) must not take the time it was played back: the newer time stays.
             if let stored = next[i].lastPlayed, stored > (entry.lastPlayed ?? .distantPast) {
@@ -2030,6 +2042,74 @@ final class LibraryModel: ObservableObject {
     func removeItch(gameID: Int) {
         guard entries.contains(where: { $0.itchGameID == gameID }) else { return }
         persist(entries.filter { $0.itchGameID != gameID })
+    }
+    /// A DLsite download finished (DLsiteLibrary): the work gets its library entry, or an
+    /// existing one follows the new program and keeps its title, artwork and settings.
+    @MainActor
+    func upsertDLsite(_ game: DLsiteInstalledGame, cover: URL?, setupFinished: Bool = false) async {
+        guard !readOnly else { return }
+        let existing = entries.first { $0.dlsiteWorkID == game.workID }
+        var entry = existing ?? LibraryEntry(title: game.title, relativePath: game.programPath, bits: 0)
+        entry.dlsiteWorkID = game.workID
+        let before = entry.windowsPath
+        entry.relativePath = game.programPath
+        if game.setup == nil, !setupFinished { LibraryPrefs.follow(from: before, to: entry.windowsPath) }
+        if game.setup != nil {
+            entry.launchMode = "desktop"; entry.startServices = true
+        } else if setupFinished {
+            entry.launchMode = nil; entry.startServices = nil
+        }
+        entry.folderBytes = game.installBytes
+        let program = Self.drive.appendingPathComponent(game.programPath)
+        if let inspected = await Task.detached(priority: .utility, operation: { try? LibraryModel.inspect(program) }).value {
+            entry.bits = inspected.bits
+            entry.graphicsAPI = inspected.graphicsAPI ?? entry.graphicsAPI
+        }
+        let asked = Date()
+        if entry.coverFile == nil, let cover, let jpeg = await Self.storeCover(cover) {
+            if let name = placeStoreCover(jpeg, for: entry.id, asked: asked) { entry.coverFile = name }
+        }
+        saveDownloaded(entry, copied: existing, same: { $0.dlsiteWorkID == game.workID },
+                       installed: DLsiteLibrary.shared.installed[game.workID] != nil)
+    }
+    /// A DLsite work was uninstalled: its entry goes with its files.
+    func removeDLsite(workID: String) {
+        guard entries.contains(where: { $0.dlsiteWorkID == workID }) else { return }
+        persist(entries.filter { $0.dlsiteWorkID != workID })
+    }
+    /// A JAST USA download finished (JASTLibrary): the game gets its library entry, or an
+    /// existing one follows the new program and keeps its title, artwork and settings.
+    @MainActor
+    func upsertJAST(_ game: JASTInstalledGame, cover: URL?, setupFinished: Bool = false) async {
+        guard !readOnly else { return }
+        let existing = entries.first { $0.jastGameID == game.gameID }
+        var entry = existing ?? LibraryEntry(title: game.title, relativePath: game.programPath, bits: 0)
+        entry.jastGameID = game.gameID
+        let before = entry.windowsPath
+        entry.relativePath = game.programPath
+        if game.setup == nil, !setupFinished { LibraryPrefs.follow(from: before, to: entry.windowsPath) }
+        if game.setup != nil {
+            entry.launchMode = "desktop"; entry.startServices = true
+        } else if setupFinished {
+            entry.launchMode = nil; entry.startServices = nil
+        }
+        entry.folderBytes = game.installBytes
+        let program = Self.drive.appendingPathComponent(game.programPath)
+        if let inspected = await Task.detached(priority: .utility, operation: { try? LibraryModel.inspect(program) }).value {
+            entry.bits = inspected.bits
+            entry.graphicsAPI = inspected.graphicsAPI ?? entry.graphicsAPI
+        }
+        let asked = Date()
+        if entry.coverFile == nil, let cover, let jpeg = await Self.storeCover(cover) {
+            if let name = placeStoreCover(jpeg, for: entry.id, asked: asked) { entry.coverFile = name }
+        }
+        saveDownloaded(entry, copied: existing, same: { $0.jastGameID == game.gameID },
+                       installed: JASTLibrary.shared.installed[game.gameID] != nil)
+    }
+    /// A JAST USA game was uninstalled: its entry goes with its files.
+    func removeJAST(gameID: Int) {
+        guard entries.contains(where: { $0.jastGameID == gameID }) else { return }
+        persist(entries.filter { $0.jastGameID != gameID })
     }
     /// A Game Jolt download finished (GameJoltLibrary): the game gets a library entry (it is
     /// listed under Other games), found again by its program. A new entry gets the game's cover.
@@ -3114,7 +3194,16 @@ final class LibraryModel: ObservableObject {
         MadeiraConfig.endGame()   // (game-line-first) its own lines stop counting
         ScreenEffects.ended()
         VideoFrames.ended()
+        let finishedEntry = activeEntry
         current = nil; activeEntry = nil; menu = false; sessionMessage = ""
+        if let finishedEntry {
+            Task { @MainActor in
+                let wasPatch = GamePatchRunner.sessionFinished(entryID: finishedEntry.id)
+                if !wasPatch {
+                    IrohSync.shared.sessionEnded(for: finishedEntry)
+                }
+            }
+        }
         quitRequestedAt = nil; forceCloseOffered = false; dockGameEnded = false; dockGameEndedAt = nil
         dockGraceLogged = false; dockEndedWhileStarting = false; dockShownFrames = madeira_shown_frame_count(); dockShownMovedAt = .distantPast   // [dock-game-alive-grace] per session
         displayMode = .fit
@@ -3385,6 +3474,10 @@ struct LibraryCardButtonStyle: ButtonStyle {
     @Published var amazonSignIn = false
     @Published var xboxGame: Game<String>?
     @Published var xboxSignIn = false
+    @Published var dlsiteGame: Game<String>?
+    @Published var dlsiteSignIn = false
+    @Published var jastGame: Game<Int>?
+    @Published var jastSignIn = false
     /// A Steam game's sheet to open from Search: the Steam section opens it (its sheet is its own).
     @Published var steamGame: Game<Int>?
 }
@@ -3646,6 +3739,7 @@ struct LibraryView: View {
         }
         .onAppear {
             LogStore.shared.log("[library-sections] native-steam=\(SteamOwnedLibrary.enabled ? 1 : 0) sections=\(SteamGamesSection.shown ? 1 : 0)")
+            IrohSync.shared.start()
         }
     }
     /// The Display and Memory and sync settings pages.
@@ -3953,6 +4047,24 @@ struct LibraryDetail: View {
                 error = L("This Amazon game is no longer installed. Install it again from the Amazon Games section."); return
             }
         }
+        // A DLsite work starts once its files are complete; it needs no sign-in (DLsiteLibrary).
+        if let work = entry.dlsiteWorkID {
+            if DLsiteLibrary.shared.downloads[work] != nil {
+                error = L("This game's download has not finished. Resume it and wait for it to complete before playing."); return
+            }
+            if DLsiteLibrary.shared.installed[work] == nil {
+                error = L("This DLsite work is no longer installed. Install it again from the DLsite section."); return
+            }
+        }
+        // A JAST USA game starts once its files are complete; it needs no sign-in (JASTLibrary).
+        if let game = entry.jastGameID {
+            if JASTLibrary.shared.downloads[game] != nil {
+                error = L("This game's download has not finished. Resume it and wait for it to complete before playing."); return
+            }
+            if JASTLibrary.shared.installed[game] == nil {
+                error = L("This JAST USA game is no longer installed. Install it again from the JAST USA section."); return
+            }
+        }
         // An Epic game starts once its files are complete (EpicLibrary).
         if let app = entry.epicAppName {
             if EpicLibrary.shared.downloads[app] != nil || EpicLibrary.shared.updateUnfinished(app) {
@@ -4011,6 +4123,8 @@ struct LibraryDetail: View {
             case .ea: return "EA app"
             case .amazon: return "Amazon Games"
             case .xbox: return "Xbox"
+            case .dlsite: return "DLsite"
+            case .jast: return "JAST USA"
             case .assist: return "Gyro aim, turbo & macros"
             case .mouse: return "Mouse"
             case .gog: return "GOG"
@@ -4036,6 +4150,8 @@ struct LibraryDetail: View {
             case .ea: return "shippingbox"
             case .amazon: return "bag"
             case .xbox: return "xbox.logo"
+            case .dlsite: return "bag.fill"
+            case .jast: return "book.closed"
             case .assist: return "gyroscope"
             case .mouse: return "computermouse"
             case .gog: return "bag"
@@ -4055,7 +4171,7 @@ struct LibraryDetail: View {
             case .controls: return L("Controller mode, binds and the touch buttons.")
             case .launch: return L("How the game starts.")
             case .compatibility: return LibraryDetail.pageA ? L("Madeira sets these for you. Change one only if you see its problem.") : L("Fixes for games that crash or won't start.")
-            case .steam, .gog, .itch, .epic, .ea, .amazon, .xbox: return L("This game in its store.")
+            case .steam, .gog, .itch, .epic, .ea, .amazon, .xbox, .dlsite, .jast: return L("This game in its store.")
             case .cloud: return L("Saves kept in Steam Cloud.")
             case .workshop: return L("Steam Workshop items for this game.")
             case .achievements: return L("Your achievements in this game.")
@@ -4075,9 +4191,8 @@ struct LibraryDetail: View {
         case binds, assist
         /// Controls › Mouse: speed, invert Y and swapped buttons (MouseTuning).
         case mouse
-        /// An Epic, EA or Amazon game's store page (repair, version, cloud saves, uninstall): on the
-        /// details page itself before the rebuild, a page like Steam's, GOG's and itch.io's now.
-        case epic, ea, amazon, xbox
+        /// An Epic, EA, Amazon, Xbox, DLsite or JAST USA game's store page.
+        case epic, ea, amazon, xbox, dlsite, jast
         /// The game's mods (ModsView.swift), above Advanced.
         case mods
     }
@@ -4130,7 +4245,7 @@ struct LibraryDetail: View {
     private var pageGroups: [[Page]] {
         let launch = entry.usesLaunchOptions || entry.desktop != true
         let steam: [Page] = entry.steamAppID == nil ? (entry.gogProductID != nil ? [.gog] : entry.itchGameID != nil ? [.itch]
-                                                      : entry.epicAppName != nil ? [.epic] : entry.eaOfferID != nil ? [.ea] : entry.amazonProductID != nil ? [.amazon] : entry.xboxProductID != nil ? [.xbox] : [])
+                                                      : entry.epicAppName != nil ? [.epic] : entry.eaOfferID != nil ? [.ea] : entry.amazonProductID != nil ? [.amazon] : entry.xboxProductID != nil ? [.xbox] : entry.dlsiteWorkID != nil ? [.dlsite] : entry.jastGameID != nil ? [.jast] : [])
             : (SteamOwnedLibrary.cloudEnabled ? [.steam, .cloud, .achievements] : [.steam, .achievements])
                 + (SteamOwnedLibrary.workshopEnabled && Self.showsWorkshop(entry.steamAppID) ? [.workshop] : [])
         // (game-page-a) the maintainer's pick A, Dec 11: Display, Controls, Fixes; Launch, Library details and Settings
@@ -4200,6 +4315,8 @@ struct LibraryDetail: View {
             case .ea: EAEntrySection(entry: $entry) { leaving = true; closePage() }
             case .amazon: AmazonEntrySection(entry: $entry) { leaving = true; closePage() }
             case .xbox: XboxEntrySection(entry: $entry) { leaving = true; closePage() }
+            case .dlsite: DLsiteEntrySection(entry: $entry) { leaving = true; closePage() }
+            case .jast: JASTEntrySection(entry: $entry) { leaving = true; closePage() }
             case .binds:
                 // These pages are several Sections: a .toolbar on them is added once per Section and
                 // per row, so the bar showed 5 to 7 Resets (the maintainer, 0.2.83; Apple forums thread 762965,
@@ -4976,7 +5093,7 @@ struct LibraryDetail: View {
     /// (storage-screen) The two switches show for a program added by hand (no store record behind it).
     private var removeFilesShown: Bool {
         StorageUsage.removeFilesEnabled && entry.steamAppID == nil && entry.gogProductID == nil && entry.itchGameID == nil && entry.epicAppName == nil && entry.eaOfferID == nil
-            && entry.amazonProductID == nil && StorageModel.xboxKey(entry) == nil && StorageModel.gameJoltKey(entry) == nil
+            && entry.amazonProductID == nil && entry.dlsiteWorkID == nil && entry.jastGameID == nil && StorageModel.xboxKey(entry) == nil && StorageModel.gameJoltKey(entry) == nil
     }
 
     @ViewBuilder private var libraryPage: some View {
@@ -5022,6 +5139,8 @@ struct LibraryDetail: View {
                 if let id = entry.itchGameID { return ItchLibrary.shared.installed[id] != nil && ItchLibrary.shared.downloads[id] == nil }
                 if let id = entry.eaOfferID { return EALibrary.shared.installed[id] != nil && EALibrary.shared.downloads[id] == nil }
                 if let id = entry.amazonProductID { return AmazonLibrary.shared.installed[id] != nil && AmazonLibrary.shared.downloads[id] == nil }
+                if let id = entry.dlsiteWorkID { return DLsiteLibrary.shared.installed[id] != nil && DLsiteLibrary.shared.downloads[id] == nil }
+                if let id = entry.jastGameID { return JASTLibrary.shared.installed[id] != nil && JASTLibrary.shared.downloads[id] == nil }
                 return false
             }()
             if !(storeUninstall && MadeiraConfig.flag("MADEIRA_HIDE_STORE_REMOVE")) {
@@ -6014,7 +6133,7 @@ struct MadeiraCredit: View {
 /// MADEIRA_RUNTIME_SETTINGS=0 hides this section.
 /// A sheet opened from Settings; LibraryView presents it from the Form itself.
 enum SettingsSheet: String, Identifiable {
-    case allSettings, steamSignIn, gogSignIn, epicSignIn, eaSignIn, amazonSignIn, xboxSignIn, dock
+    case allSettings, steamSignIn, gogSignIn, epicSignIn, eaSignIn, amazonSignIn, xboxSignIn, dlsiteSignIn, jastSignIn, dock
     /// (storage-screen) The confirm sheet of Settings > Storage (StorageManager.swift).
     case storageDelete
     var id: String { rawValue }
@@ -9059,6 +9178,9 @@ extension LibraryDetail {
             else if entry.itchGameID != nil { parts.append("itch.io") }
             else if entry.eaOfferID != nil { parts.append("EA app") }
             else if entry.amazonProductID != nil { parts.append("Amazon Games") }
+            else if entry.xboxProductID != nil { parts.append("Xbox") }
+            else if entry.dlsiteWorkID != nil { parts.append("DLsite") }
+            else if entry.jastGameID != nil { parts.append("JAST USA") }
             if let appID = entry.steamAppID, let summary = SteamOwnedLibrary.shared.playtime[appID]?.summary { parts.append(summary) }
             else if let played = entry.lastPlayed { parts.append(String(format: L("Played %@"), played.formatted(.relative(presentation: .named)))) }
             return parts.joined(separator: " · ")
@@ -9221,6 +9343,12 @@ extension LibraryDetail {
                 if let title = lookGroupTitle(group) { Text(title) }
             }
         }
+        IrohGameSyncSection(entry: entry)
+        GamePatchSection(entry: entry) { patchEntry in
+            model.save(entry)
+            play(patchEntry)
+            closePage()
+        }
     }
 
     /// (stock-apple stage 2) The rating row: A or a tap opens "Why this rating" (Y does too, as before).
@@ -9301,6 +9429,8 @@ extension LibraryDetail {
         case .ea?: return "EA app"
         case .amazon?: return "Amazon Games"
         case .xbox?: return "Xbox"
+        case .dlsite?: return "DLsite"
+        case .jast?: return "JAST USA"
         default: return nil
         }
     }
@@ -9318,6 +9448,8 @@ extension LibraryDetail {
         case .ea: return Color(red: 0.69, green: 0.45, blue: 0.16)
         case .amazon: return Color(red: 0.13, green: 0.45, blue: 0.62)
         case .xbox: return Color(red: 0.06, green: 0.49, blue: 0.06)
+        case .dlsite: return Color(red: 0.12, green: 0.31, blue: 0.63)
+        case .jast: return Color(red: 0.73, green: 0.18, blue: 0.36)
         case .library, .iniFiles, .mods, .advanced: return Color(uiColor: .systemGray)
         }
     }

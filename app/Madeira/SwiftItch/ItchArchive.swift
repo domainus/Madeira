@@ -78,7 +78,7 @@ enum ItchArchive {
     }
 
     /// The archive's entries, from its central directory.
-    static func entries(_ url: URL) throws -> [Entry] {
+    static func entries(_ url: URL, preferShiftJIS: Bool = false) throws -> [Entry] {
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
         let length = try handle.seekToEnd()
@@ -118,9 +118,11 @@ enum ItchArchive {
             let next = cursor + 46 + nameLength + extraLength + commentLength
             guard next <= directory.count else { throw ItchArchiveError.damaged("entry") }
             let nameData = directory.subdata(in: directory.startIndex + cursor + 46 ..< directory.startIndex + cursor + 46 + nameLength)
-            // Bit 11: UTF-8 names; older archivers wrote code page 437, read as Latin-1 here.
+            // Bit 11: UTF-8 names; older archivers wrote CP932 (Japanese Shift-JIS) or CP437/Latin-1.
             let raw = (flags & 0x800 != 0 ? String(data: nameData, encoding: .utf8) : nil)
-                ?? String(data: nameData, encoding: .utf8) ?? String(data: nameData, encoding: .isoLatin1) ?? ""
+                ?? String(data: nameData, encoding: .utf8)
+                ?? (preferShiftJIS ? String(data: nameData, encoding: .shiftJIS) : nil)
+                ?? String(data: nameData, encoding: .isoLatin1) ?? ""
             // ZIP64 extra field: the 8-byte values, in order, for the 32-bit fields set to all ones.
             var extra = cursor + 46 + nameLength
             let extraEnd = extra + extraLength
@@ -155,9 +157,9 @@ enum ItchArchive {
     /// Unpacks `archive` into `destination`, replacing what was there only once every
     /// entry is in. `progress` gets the bytes written so far and the total.
     @discardableResult
-    static func unpack(_ archive: URL, to destination: URL, keepOld: Bool = false,
+    static func unpack(_ archive: URL, to destination: URL, keepOld: Bool = false, preferShiftJIS: Bool = false,
                        progress: (UInt64, UInt64) -> Void = { _, _ in }) throws -> UInt64 {
-        let list = try entries(archive)
+        let list = try entries(archive, preferShiftJIS: preferShiftJIS)
         let total = list.reduce(UInt64(0)) { $0 &+ $1.size }   // from the archive's own list: may be any number
         let fm = FileManager.default
         let staging = destination.deletingLastPathComponent()
@@ -196,6 +198,7 @@ enum ItchArchive {
     /// One entry's data, stored or deflated, to `output`; returns its CRC-32.
     private static func copy(_ entry: Entry, from input: FileHandle, to output: FileHandle,
                              progress: (UInt64) -> Void) throws -> UInt32 {
+        // FileHandle's reads are autoreleased: without a pool the whole archive stays in memory.
         let chunk = 1 << 20
         var crc = crc32(0, nil, 0)
         var left = entry.compressed
@@ -203,7 +206,7 @@ enum ItchArchive {
         if entry.method == 0 {
             guard entry.compressed == entry.size else { throw ItchArchiveError.damaged("stored-size") }
             while left > 0 {
-                let data = try input.read(upToCount: Int(min(UInt64(chunk), left))) ?? Data()
+                let data = try autoreleasepool { try input.read(upToCount: Int(min(UInt64(chunk), left))) } ?? Data()
                 guard !data.isEmpty else { throw ItchArchiveError.damaged("short-read") }
                 crc = data.withUnsafeBytes { crc32(crc, $0.bindMemory(to: Bytef.self).baseAddress, uInt($0.count)) }
                 try output.write(contentsOf: data)
@@ -221,7 +224,7 @@ enum ItchArchive {
         var finished = false
         while !finished {
             try Task.checkCancellation()
-            let packed = left > 0 ? (try input.read(upToCount: Int(min(UInt64(chunk), left))) ?? Data()) : Data()
+            let packed = left > 0 ? (try autoreleasepool { try input.read(upToCount: Int(min(UInt64(chunk), left))) } ?? Data()) : Data()
             if left > 0 && packed.isEmpty { throw ItchArchiveError.damaged("short-read") }
             left -= UInt64(packed.count)
             let before = written
@@ -392,19 +395,20 @@ extension ItchArchive {
     }
 
     /// Unpacks a .zip or .7z by its contents; nil when it is neither.
-    static func unpackAny(_ archive: URL, to destination: URL, keepOld: Bool = false,
+    static func unpackAny(_ archive: URL, to destination: URL, keepOld: Bool = false, preferShiftJIS: Bool = false,
                           progress: @escaping (UInt64, UInt64) -> Void = { _, _ in }) throws -> UInt64? {
-        if isZip(archive) { return try unpack(archive, to: destination, keepOld: keepOld, progress: progress) }
+        if isZip(archive) { return try unpack(archive, to: destination, keepOld: keepOld, preferShiftJIS: preferShiftJIS, progress: progress) }
         if is7z(archive) { return try unpack7z(archive, to: destination, keepOld: keepOld, progress: progress) }
         return nil
     }
 
-    /// Archives inside an unpacked download: some itch.io builds are a .zip that holds
+    /// Archives inside an unpacked download: some builds are a .zip that holds
     /// the game's real archive (a .7z and a README, say). Every .zip and .7z within two
     /// levels of `folder` unpacks where it lies, its files beside it, and then goes.
     /// Returns the bytes unpacked and the bytes of the archives removed; `rar` is set
     /// when a .rar was there, which Madeira cannot unpack.
-    static func unpackInner(in folder: URL, progress: @escaping (UInt64, UInt64) -> Void = { _, _ in })
+    static func unpackInner(in folder: URL, preferShiftJIS: Bool = false,
+                            progress: @escaping (UInt64, UInt64) -> Void = { _, _ in })
         throws -> (unpacked: UInt64, removed: UInt64, rar: Bool) {
         let fm = FileManager.default
         var archives: [URL] = []
@@ -426,7 +430,7 @@ extension ItchArchive {
             let parent = archive.deletingLastPathComponent()
             let inner = parent.appendingPathComponent(".madeira-inner", isDirectory: true)
             try? fm.removeItem(at: inner)
-            guard let bytes = try unpackAny(archive, to: inner, progress: progress) else { continue }
+            guard let bytes = try unpackAny(archive, to: inner, preferShiftJIS: preferShiftJIS, progress: progress) else { continue }
             do {
                 // The archive's files join its folder; one already there is replaced.
                 let existing = Dictionary(((try? fm.contentsOfDirectory(atPath: parent.path)) ?? []).map { ($0.lowercased(), $0) },

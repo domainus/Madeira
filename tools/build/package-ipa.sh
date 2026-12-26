@@ -18,6 +18,8 @@ required=(
   "$ROOT/app/Madeira/libwin32u_unix.a"
   "$ROOT/app/Madeira/libdxmt_combined.a"
   "$ROOT/app/Madeira/libmadeira_rppairing.a"
+  "$ROOT/app/Madeira/libmadeira_xodus.a"
+  "$ROOT/app/Madeira/libmadeira_iroh.a"
 )
 for path in "${required[@]}"; do
   [[ -f "$path" ]] || { echo "ERROR: required build artifact missing: $path" >&2; exit 1; }
@@ -36,6 +38,10 @@ fi
 rm -rf "$DERIVED" "$DIST/Payload"
 mkdir -p "$DIST"
 
+version_args=()
+[[ -n "${MARKETING_VERSION:-}" ]] && version_args+=("MARKETING_VERSION=$MARKETING_VERSION")
+[[ -n "${CURRENT_PROJECT_VERSION:-}" ]] && version_args+=("CURRENT_PROJECT_VERSION=$CURRENT_PROJECT_VERSION")
+
 xcodebuild \
   -project "$ROOT/app/Madeira.xcodeproj" \
   -scheme Madeira \
@@ -47,6 +53,7 @@ xcodebuild \
   CODE_SIGNING_ALLOWED=NO \
   CODE_SIGNING_REQUIRED=NO \
   CODE_SIGN_IDENTITY='' \
+  "${version_args[@]}" \
   build
 
 [[ -d "$APP" ]] || { echo "ERROR: xcodebuild succeeded but Madeira.app is missing" >&2; exit 1; }

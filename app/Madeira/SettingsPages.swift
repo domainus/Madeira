@@ -9,7 +9,7 @@ import SwiftUI
 
 enum SettingsPages {
     enum Page: Hashable, CaseIterable {
-        case steam, gog, itch, gamejolt, epic, ea, amazon, xbox, runtimes, displayGraphics, memory, pointer, controllers, jit, signing, storage, saves, drives,
+        case steam, gog, itch, gamejolt, epic, ea, amazon, xbox, dlsite, jast, runtimes, displayGraphics, memory, pointer, controllers, jit, signing, storage, saves, drives,
              appearance, advanced, logs, credits, compatibility
 
         var title: String {
@@ -22,6 +22,8 @@ enum SettingsPages {
             case .ea: return "EA app"
             case .amazon: return "Amazon Games"
             case .xbox: return "Xbox"
+            case .dlsite: return "DLsite"
+            case .jast: return "JAST USA"
             case .runtimes: return "Runtimes"
             case .displayGraphics: return "Display and Graphics"
             case .memory: return "Memory and sync"
@@ -50,6 +52,8 @@ enum SettingsPages {
             case .ea: return "arrow.down.circle"
             case .amazon: return "bag.badge.plus"
             case .xbox: return "xbox.logo"
+            case .dlsite: return "bag.fill"
+            case .jast: return "book.closed"
             case .runtimes: return "puzzlepiece.extension"
             case .displayGraphics: return "display"
             case .memory: return "memorychip"
@@ -83,6 +87,8 @@ enum SettingsPages {
             case .ea: return rgb(0xb0732a)
             case .amazon: return rgb(0x1f729e)
             case .xbox: return rgb(0x107c10)
+            case .dlsite: return rgb(0x1e4fa0)
+            case .jast: return rgb(0xb92d5d)
             case .runtimes: return rgb(0x6a5acd)
             case .displayGraphics: return rgb(0x2e8b57)
             case .memory: return rgb(0xc0574a)
@@ -109,6 +115,8 @@ enum SettingsPages {
             case .ea: return L("Sign in to the EA app to install your EA games.")
             case .amazon: return L("Sign in to Amazon Games to install your Amazon games.")
             case .xbox: return L("Sign in to Xbox to install your Xbox & Game Pass PC games.")
+            case .dlsite: return L("Sign in to DLsite to install your DLsite PC games.")
+            case .jast: return L("Sign in to JAST USA to install your JAST USA games.")
             case .runtimes: return L("The extra Windows parts some games need to start.")
             case .displayGraphics: return L("How games are drawn, and their frame rate on this screen.")
             case .memory: return L("How games use this device's memory.")
@@ -138,6 +146,8 @@ enum SettingsPages {
             case .ea: return EALibrary.enabled
             case .amazon: return AmazonLibrary.enabled
             case .xbox: return XboxLibrary.enabled
+            case .dlsite: return DLsiteLibrary.enabled
+            case .jast: return JASTLibrary.enabled
             case .controllers: return ControllersTab.enabled   // controllers-tab, env.MADEIRA_CONTROLLERS_TAB = 1
             case .signing: return SigningRefresh.enabled
             case .storage: return StorageUsage.enabled
@@ -156,7 +166,7 @@ enum SettingsPages {
         ("Games", [.compatibility, .displayGraphics, .memory, .pointer, .controllers, .runtimes]),
         ("Storage", [.storage, .saves, .drives]),
         ("This device", [.jit, .signing]),
-        ("Stores", [.steam, .gog, .itch, .gamejolt, .epic, .ea, .amazon, .xbox]),
+        ("Stores", [.steam, .gog, .itch, .gamejolt, .epic, .ea, .amazon, .xbox, .dlsite, .jast]),
         ("Look", [.appearance]),
         ("Help", [.logs, .advanced]),
         ("About", [.credits]),
@@ -214,6 +224,8 @@ struct SettingsPageView: View {
                     case .eaSignIn: EASignInView()
                     case .amazonSignIn: AmazonSignInView()
                     case .xboxSignIn: XboxSignInView()
+                    case .dlsiteSignIn: DLsiteSignInView()
+                    case .jastSignIn: JASTSignInView()
                     case .dock: MadeiraDockView(start: startDock)
                     case .storageDelete: StorageConfirmSheet()
                     }
@@ -234,6 +246,8 @@ struct SettingsPageView: View {
         case .ea: EASettingsSection(open: { sheet = $0 })
         case .amazon: AmazonSettingsSection(open: { sheet = $0 })
         case .xbox: XboxSettingsSection(open: { sheet = $0 })
+        case .dlsite: DLsiteSettingsSection(open: { sheet = $0 })
+        case .jast: JASTSettingsSection(open: { sheet = $0 })
         case .runtimes:
             if ObeliskLinuxSession.bundled { ObeliskLinuxSettingsSection() }
             WineMonoSettingsSection()
@@ -263,7 +277,9 @@ struct SettingsPageView: View {
         case .jit: JITSettingsSection()
         case .signing: SigningSettingsSection()
         case .storage: StorageSection(open: { sheet = $0 })      // StorageManager.swift (storage-screen)
-        case .saves: SavesSection()
+        case .saves:
+            IrohSyncSettingsSection()
+            SavesSection()
         case .drives: ExternalDrivesSection()
         case .appearance: appearance
         case .advanced:

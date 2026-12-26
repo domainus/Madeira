@@ -1,0 +1,518 @@
+{
+  "name": "Madeira (domainus fork)",
+  "identifier": "com.domainus.madeira.nightly",
+  "sourceURL": "https://raw.githubusercontent.com/domainus/Madeira/main/apps.json",
+  "subtitle": "Fork builds of Madeira (DLsite, JAST USA, iroh P2P saves)",
+  "description": "Public fork of Madeira maintained at github.com/domainus/Madeira.",
+  "website": "https://github.com/domainus/Madeira",
+  "iconURL": "https://raw.githubusercontent.com/domainus/Madeira/main/app/Madeira/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png",
+  "tintColor": "#E8772E",
+  "apps": [
+    {
+      "name": "Madeira",
+      "bundleIdentifier": "com.willfaust.madeora",
+      "developerName": "domainus",
+      "subtitle": "Windows games on iPhone and iPad",
+      "localizedDescription": "Windows games on iPhone and iPad. Fork source: github.com/domainus/Madeira (earlier releases: github.com/willfaust/Madeira and github.com/camhoc/Madeira)",
+      "iconURL": "https://raw.githubusercontent.com/domainus/Madeira/main/app/Madeira/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png",
+      "tintColor": "#E8772E",
+      "version": "0.3.8",
+      "buildVersion": "308",
+      "versionDate": "2026-12-25",
+      "versionDescription": "Madeira 0.3.8 Nightly (domainus fork)\n\nNew since 0.3.7 Nightly (PRs #18-#31):\n- D3D9 per-draw vertex range uploads (120x at 1 MB / up to 313x at 4 MB)\n- D3D12 DXBC argument table reuse (12.6x whole frame / 15.2x submit on indirect replays)\n- D3D12 serial compute encoders kept open across non-aliasing barriers (4.9x GPU / 6.6x CPU)\n- D3D12 in-memory shader stage memo for faster pipeline creation (5.1x / 10x multi-thread)\n- Winios instant GDI window updates without accidental 0.25 s cross-fade (16 -> 1 frame)\n- Faster game launch by skipping unchanged DLL farm symlinks (8.9x-10.5x)\n- Wine ntdll dircache_created verified by APFS counters (23x-102x in large folders)\n- ClipCursor client fast path and MADEIRA_SRV_DIRECT freeze fixes\n- Steam library delta refresh (10x faster wall time, 13x less data) & download redraw isolation (9x-130x less CPU)\n- Epic, GOG & EA interrupted download resume (fixes EA drops, avoids re-downloading chunks)\n- Low-memory store repair & archive extraction (259-516 MB -> 4-7 MB peak RAM) and faster GOG/Epic library loads",
+      "downloadURL": "https://github.com/domainus/Madeira/releases/download/v0.3.8-nightly/Madeira-0.3.8-nightly.ipa",
+      "size": 230264235,
+      "minOSVersion": "18.0",
+      "versions": [
+        {
+          "version": "0.3.8",
+          "buildVersion": "308",
+          "date": "2026-12-25",
+          "localizedDescription": "Madeira 0.3.8 Nightly (domainus fork)\n\nNew since 0.3.7 Nightly (PRs #18-#31):\n- D3D9 per-draw vertex range uploads (120x at 1 MB / up to 313x at 4 MB)\n- D3D12 DXBC argument table reuse (12.6x whole frame / 15.2x submit on indirect replays)\n- D3D12 serial compute encoders kept open across non-aliasing barriers (4.9x GPU / 6.6x CPU)\n- D3D12 in-memory shader stage memo for faster pipeline creation (5.1x / 10x multi-thread)\n- Winios instant GDI window updates without accidental 0.25 s cross-fade (16 -> 1 frame)\n- Faster game launch by skipping unchanged DLL farm symlinks (8.9x-10.5x)\n- Wine ntdll dircache_created verified by APFS counters (23x-102x in large folders)\n- ClipCursor client fast path and MADEIRA_SRV_DIRECT freeze fixes\n- Steam library delta refresh (10x faster wall time, 13x less data) & download redraw isolation (9x-130x less CPU)\n- Epic, GOG & EA interrupted download resume (fixes EA drops, avoids re-downloading chunks)\n- Low-memory store repair & archive extraction (259-516 MB -> 4-7 MB peak RAM) and faster GOG/Epic library loads",
+          "downloadURL": "https://github.com/domainus/Madeira/releases/download/v0.3.8-nightly/Madeira-0.3.8-nightly.ipa",
+          "size": 230264235,
+          "minOSVersion": "18.0"
+        },
+        {
+          "version": "0.3.7",
+          "buildVersion": "307",
+          "date": "2026-12-25",
+          "localizedDescription": "Madeira 0.3.7 Nightly (domainus fork)\n\nNew since 0.3.6:\n- DLsite and JAST USA game stores with sign-in, library sync, and downloads\n- Unifideck-compatible iroh peer-to-peer save sync\n- Run Windows .exe patch installers (such as Kagura Games patches) inside a game's prefix\n- App-wide QA polish and Swift warning cleanup\n- 12 performance wins (10WH #5, #6, #8-#17): 40x faster startup & Steam Play prep, 11x NEON BC texture decode, 98-163x faster large wineserver requests, 100-145x faster Steam repair/resume with 8x less RAM, 231x faster thread-exit wait, 23-26x faster log scan, 7.8-21.5x faster D3D12 frames, opt-in FEX block cache, 3.5-15x faster EA downloads, fault-free 32-bit Unity Mono RWX, 20-21x faster zstd 1.5.7 unpack, and 5.9-24.2x faster DXMT D3D11 dynamic buffer renames",
+          "downloadURL": "https://github.com/domainus/Madeira/releases/download/v0.3.7-nightly/Madeira-0.3.7-nightly.ipa",
+          "size": 230095373,
+          "minOSVersion": "18.0"
+        },
+        {
+          "version": "0.3.6",
+          "buildVersion": "306",
+          "date": "2026-12-24",
+          "localizedDescription": "Madeira 0.3.6\n\nNew since 0.3.4 (there is no public 0.3.5: everything made for it is in here):\n- Christmas look on December 24 and 25: snow and lights in the Library and on the starting screen, with soft fireworks while a game starts. The snowflake button at the top of the Library changes it or turns it off\n- On January 1 the app's spinners are small fireworks\n- Pause in the in-game menu holds a game that has no pause of its own (not on Wine Linux)\n- With touch controls, the iPhone vibrates where a controller would\n- Touch controls can hide when nobody uses them: \"Hide when not used\" in the in-game menu, set to Never at first\n- When nothing can control the game, one line says where the touch controls are\n- \"Fix this game automatically\" reads a game's log many times faster\n- Counter-Strike 2: \"Steam's online service\" on the game's Fixes page, off until you turn it on. Read the warning there first: a VAC ban is permanent\n- Batch files find the small Windows tools they call, windows that opened off the screen come back, and a folder or drive can be added on copies signed with another App ID\n- Xbox: a calmer download screen, asks for the right sign-in token in games that use PlayFab, and the game's own program is started instead of a helper\n- Copies of a game from another store get that game's settings too\n- Repairs for video, memory, DirectX 9, 11 and 12, and games that quit at start\n- New or updated settings and fixes for Counter-Strike 2, Resident Evil Requiem, Escape the Backrooms, Rocket League from Epic, Heroes of Might and Magic 3 from GOG, Hades, Hades II, Dark Souls: Remastered, Dying Light, Need for Speed: The Run, Hi-Fi RUSH and more\n- Seven pull requests are in: Steam downloads unpack on several cores, lighter work in Wine's server and log reading, and building for the iOS Simulator",
+          "downloadURL": "https://github.com/willfaust/Madeira/releases/download/v0.3.6/Madeira-0.3.6.ipa",
+          "size": 426678915,
+          "minOSVersion": "18.0"
+        },
+        {
+          "version": "0.3.4",
+          "buildVersion": "304",
+          "date": "2026-12-24",
+          "localizedDescription": "Madeira 0.3.4\n\nNew since 0.3.3:\n- When a game fails the same way twice, Madeira tries the fix it knows for that at the next start, and keeps it only if it helped. Each game has its own switch: \"Fix this game automatically\"\n- 32-bit programs made with .NET 6 or newer no longer stop at start over a missing language data file\n- Settings changed on a game's page are kept when Madeira is swiped away or a download ends\n- Controllers: buttons no longer reach the page behind an open window or question, and a steady rumble no longer stops after 30 seconds\n- Touch and keyboard: two controls on one key no longer let go together, and holding a key on Wine Linux survives pressing another\n- Save backups made in the first run are found by games again; removing an old version of a mod no longer takes out the new one's plugin\n- GOG cloud saves are on again: an older save no longer replaces a newer one when the folder name differs only in capitals\n- Xbox: a new way to read which games you own, and Xbox start-up no longer holds up the launch\n- Safer downloads and installs for Epic, GOG, itch.io, EA and Xbox, and safer moves between drives\n- Sound that was silent before in 8-bit and 24-bit formats\n- Many repairs for DirectX 9, 10, 11 and 12, OpenGL, 32-bit games, memory and games that hang while closing\n- New settings for Black Ops III, Resident Evil Requiem, BeamNG.drive, Roblox Studio, PRAGMATA, SpaceEngine, Slay the Spire 2 on iPhone, and Sonic & SEGA All-Stars Racing\n- New credits page\n\nGood to know:\n- After Stop on the starting screen, Madeira closes itself 30 seconds later if the game is still running. Quit game already did this.",
+          "downloadURL": "https://github.com/willfaust/Madeira/releases/download/v0.3.4/Madeira-0.3.4.ipa",
+          "size": 426374210,
+          "minOSVersion": "18.0"
+        },
+        {
+          "version": "0.3.3",
+          "buildVersion": "236",
+          "date": "2026-12-24",
+          "localizedDescription": "Madeira 0.3.3\n\nNew since 0.3.2:\n- MIDI music plays through a built-in synthesizer instead of silence\n- Screen effects (Crisp, Vivid, Cinema, Old TV, Black and white) and, on iOS 26, Smooth motion\n- Amazon Games store: sign in, install and play what you own there\n- Compatibility page in Settings: how each game ran when tested, and on which build\n- Aspect ratio mods, button macros, a radial menu for touch, a screenshot button and a magnifier\n- Xbox cloud saves repaired\n- Wine Linux can start Helldivers 2 and Back 4 Blood from Steam\n- Many repairs for DirectX 9, 11 and 12, controllers, video and OpenGL\n\nSame build as nightly 0.2.236, under its new name.",
+          "downloadURL": "https://github.com/willfaust/Madeira/releases/download/v0.3.3/Madeira-0.3.3.ipa",
+          "size": 413401883,
+          "minOSVersion": "18.0"
+        },
+        {
+          "version": "0.3.2",
+          "buildVersion": "235",
+          "date": "2026-12-24",
+          "localizedDescription": "Madeira 0.3.2\n\nNew since 0.3.1:\n- Xbox: the app no longer closes when Xbox refuses a sign-in. It shows what Xbox said instead\n- Every game page has an engine choice: Automatic, Wine iOS or Wine Linux\n- Touch buttons can have a long press delay\n- Updates for Workshop items, itch.io and Game Jolt games keep the old version, saves and mods safe until they are done\n- Save backups also take folders named Steam, Logs or Cache inside a game's own folder\n- Repairs for sound, memory, windows and Direct3D 12\n- New or updated settings for about 40 games, among them Persona 5 Royal, Deep Rock Galactic, Red Dead Redemption, State of Decay 2 and Company of Heroes 2\n\nSame build as nightly 0.2.235, under its new name.",
+          "downloadURL": "https://github.com/willfaust/Madeira/releases/download/v0.3.2/Madeira-0.3.2.ipa",
+          "size": 405523884,
+          "minOSVersion": "18.0"
+        },
+        {
+          "version": "0.3.1",
+          "buildVersion": "234",
+          "date": "2026-12-24",
+          "localizedDescription": "Madeira 0.3.1\n\nNew since 0.3.0:\n- Xbox library, with Game Pass subscriptions and the Game Pass catalog, by Adventures\n- Logitech mice: Mouse 4 and 5 can be held (iPadOS asks for Bluetooth once)\n- Fixes for A.A.U. Black Site and Need for Speed World\n\nKnown problem: the app can close right after an Xbox sign-in. 0.3.2 fixes that.\n\nSame build as nightly 0.2.234, under its new name.",
+          "downloadURL": "https://github.com/willfaust/Madeira/releases/download/v0.3.1/Madeira-0.3.1.ipa",
+          "size": 402593416,
+          "minOSVersion": "18.0"
+        },
+        {
+          "version": "0.3.0",
+          "buildVersion": "233",
+          "date": "2026-12-23",
+          "localizedDescription": "Madeira 0.3.0\n\nNew since 0.2.0:\n- New library look, with tabs for Library, Stores, Downloads, Settings and Search\n- Game Jolt and Battle.net support\n- Game pages list the fixes for that game, each with a switch\n- Get Help: send a report from the app and get an answer for known problems\n- Mods page, sharing for touch layouts, and tools to move or remove several games at once\n- OpenGL, Vulkan and OpenCL on Metal (WineMetalGL, MetalVulkan, MetalCL), plus Wine and FEX fixes, all by BOR1NG\n- Wine 11.22, with newer FEX and DXMT\n- A second engine, Wine Linux, by @twentyrru, using work by Zagrios\n- Many fixes for crashes, memory use, controllers and single games\n\nSame code as nightly 0.2.233, under its new name.",
+          "downloadURL": "https://github.com/willfaust/Madeira/releases/download/v0.3.0/Madeira-0.3.0.ipa",
+          "size": 397516646,
+          "minOSVersion": "18.0"
+        },
+        {
+          "version": "0.2.236",
+          "buildVersion": "236",
+          "date": "2026-12-23",
+          "localizedDescription": "Madeira Nightly 0.2.236\n\nNew, on for everyone:\n- MIDI music: games that play MIDI now get a built-in synthesizer instead of silence (MADEIRA_MIDI)\n- Screen effects: Crisp, Vivid, Cinema, Old TV, Black and white, plus sliders (MADEIRA_SCREEN_FX)\n- Smooth motion (iOS 26): extra frames between a game's frames (MADEIRA_VIDEO_FRAMES)\n- Amazon store: sign in, install and play what you own there (MADEIRA_AMAZON)\n- GOG cloud saves: fetch and upload, asks when both sides changed, keeps a backup before replacing (MADEIRA_GOG_CLOUD)\n- New compatibility page in Settings: how each title ran when tested, and on which build (MADEIRA_COMPAT_PAGE)\n- Aspect ratio mods on the Mods page (MADEIRA_ASPECT_MODS)\n- Button macros for touch and controllers (MADEIRA_PAD_MACROS)\n- Radial menu for touch controls: one button opens a ring of up to eight keys (MADEIRA_RADIAL_MENU)\n- Screenshot button in the session menu, saved to Files and Photos (MADEIRA_SCREENSHOT, MADEIRA_SCREENSHOT_PHOTOS)\n- Magnifier in the session menu: 1.5x, 2x or 3x for small text (MADEIRA_MAGNIFIER)\n- Xbox cloud saves repaired (MADEIRA_XBOX_CLOUD_SAVES)\n- Wine Linux: Helldivers 2 and Back 4 Blood start from Steam (MADEIRA_LINUX_STEAM)\n\nApp fixes, on for everyone:\n- Moving a game keeps its settings (MADEIRA_MOVE_KEEP_SETTINGS)\n- The game page shows the game's current state (MADEIRA_GAME_PAGE_CURRENT)\n- Starting and stopping games is cleaner (MADEIRA_START_STOP_CLEAN)\n- Touch pad presses let go when they should (MADEIRA_TOUCH_PAD_RELEASE)\n- Steam cloud saves keep a correct record (MADEIRA_STEAM_CLOUD_RECORD)\n- Get Help reports keep the lines the fix rules need (MADEIRA_REPORT_KEEP_LINES)\n- More small app fixes from a bug sweep (MADEIRA_APP_ODDS_236)\n\nRepairs, on for everyone:\n- DirectX 9 and 11: device reset keeps effects (MADEIRA_D3DX9_LOST_STATE), copies in the right order (MADEIRA_D3D9_COPY_FENCE, MADEIRA_D3D9_PART_RESOLVE), full auto mipmaps (MADEIRA_D3D9_AUTOGEN_FULL), reference counts (MADEIRA_D3D9_NATIVE_REFS), upload retry (MADEIRA_DXMT_INIT_RETRY), compressed dynamic textures (MADEIRA_DXMT_BC_PLAIN), deferred maps (MADEIRA_DXMT_DEFERRED_LATEST), video memory for 32-bit games (MADEIRA_DXGI_VRAM32), BC7 mipmaps (MADEIRA_D3DX_BC7_MIPS)\n- Direct3D 12: small repairs (MADEIRA_D3D12_CLEAR_OWN_VALUES, MADEIRA_D3D12_MULTIWAIT_ONCE, MADEIRA_D3D12_RP_SLOTS, MADEIRA_D3D12_STEP_RATE_0)\n- Controllers and input: raw input stays with its own program (MADEIRA_RAWINPUT_OWN), unplugging a pad (MADEIRA_DINPUT_UNPLUG), quieter pad arrival (MADEIRA_PAD_ARRIVAL_CAPS), clipboard per program (MADEIRA_CLIPBOARD_OWN)\n- Crashes and hangs at start or exit (MADEIRA_SHARED_LOCK_ABORT, MADEIRA_DIR_INFO_VERIFY, MADEIRA_REG_SAVE_DIR, MADEIRA_MODE_RESTORE, MADEIRA_DESKTOP_ICON_SNAP, MADEIRA_SESSION_IMAGE_INFO, MADEIRA_CPU_COUNT_ALL, MADEIRA_ALERT_SLOT_FREE, MADEIRA_IMAGE_ABOVE_CEILING)\n- OpenGL in 32-bit games (MADEIRA_GL_BUFFER_OWNER, MADEIRA_GL_OFFSETS)\n- Video: decoder size and sound timing (MADEIRA_WG_AVC_SIZE, MADEIRA_WG_AAC_TIME)\n- FEX: code cache kept when a program moves (MADEIRA_FEX_CACHE_NO_REBASE), a register check (MADEIRA_X18_STORE_RECHECK), system calls (MADEIRA_BUS_SYSCALL_RET)\n\nOn by itself for its own games only:\n- Project Zomboid (MADEIRA_FEX_LINK_RECHECK), Yakuza 5 Remastered (MADEIRA_WG_AVC_REFUSE), Kingdom Hearts (MADEIRA_D3D12_BUNDLES), SHINOBI (MADEIRA_FEX_KUSER_INLINE), Portal 2 trackpad look (MADEIRA_TRACKPAD_AUTO_LOOK), Minecraft Dungeons II from Xbox, RE Requiem memory list (MADEIRA_RE9_RESERVED_SWAP), and more\n\nOff:\n- Direct3D 12 older-shader drawing (MADEIRA_D3D12_DXBC_SLOTS, MADEIRA_D3D12_ROOT_BUF_LEN, MADEIRA_D3D12_PLAIN_CUBE)\n- Also off: MADEIRA_APC_ADOPT, MADEIRA_GDI_WINDOW_TEARDOWN, MADEIRA_GL_EXIT_CONTEXTS, MADEIRA_ZERO_CONTEXT_KEEP, MADEIRA_MZ_VIEW_CHECK, MADEIRA_FEX_ARENA_REAP, MADEIRA_SYSCALL_PROBE_LOOP, MADEIRA_HAPTIC_GUARD, MADEIRA_JIT_EARLY_POOL, MADEIRA_GOG_CLOUD_AUTO_UPLOAD",
+          "downloadURL": "https://github.com/camhoc/Madeira/releases/download/0.2.236-og/Madeira.Nightly.236.og.ipa",
+          "size": 413406178,
+          "minOSVersion": "18.0"
+        },
+        {
+          "version": "0.2.235",
+          "buildVersion": "235",
+          "date": "2026-12-23",
+          "localizedDescription": "Madeira Nightly 0.2.235\n\nFixed:\n- Xbox: the app no longer closes when Xbox refuses a sign-in token. It shows what Xbox said and logs the reason instead\n\nNew, on for everyone:\n- Engine choice on every game: Automatic, Wine iOS or Wine Linux (MADEIRA_ENGINE_CHOICE)\n- Wine Linux engine 0.2.183, which uses the Linux Wine of the downloaded runtime (MADEIRA_LINUX_RUNTIME_WINE)\n- Touch controls: a long press delay for buttons (MADEIRA_TOUCH_LONG_PRESS)\n- Workshop: the old version stays until the update is complete (MADEIRA_WORKSHOP_KEEP_OLD)\n- itch.io and Game Jolt updates keep saves and mods (MADEIRA_STORE_UPDATE_KEEP)\n- Back up saves also takes folders named Steam, Logs or Cache inside a game's own folder (MADEIRA_SAVE_BACKUP_DEEP)\n- Uninstalling a Steam game keeps a folder another game uses (MADEIRA_STEAM_SHARED_FOLDER)\n- No Move to for Epic, GOG, itch.io, EA, Xbox and Game Jolt games (MADEIRA_MOVE_STORE_GUARD)\n- Mods: the originals are written down before they move (MADEIRA_MODS_PLAN_FIRST)\n- A game's touch buttons stay that game's (MADEIRA_SHARED_LAYOUT_KEEP)\n- Epic cloud saves: asks when the saves on this device are gone (MADEIRA_EPIC_SAVES_GONE)\n- Settings read at the start of a launch follow the game's config lines (MADEIRA_EARLY_CONFIG_LINES)\n- Turning off Send crash reports also deletes waiting logs (MADEIRA_LOG_OUTBOX_SWITCH_OFF)\n- Xbox: picks the game's own program, not a helper (MADEIRA_XBOX_PROGRAM_PICK)\n- Config lines may end in \";\" (MADEIRA_CFG_SEMICOLON)\n- In-game screen: the status bar is read outside screen updates (MADEIRA_HUD_BAR_LATE)\n- Get Help reports include the lines the fix rules look for (MADEIRA_REPORT_RULE_LINES)\n- Memory log: phone memory and compressed pages (MADEIRA_FOOTPRINT_DETAIL)\n\nRepairs, on for everyone:\n- Sound: a program that closes ends only its own sound (MADEIRA_AUDIO_OWN_STREAMS), full output format and exact speed (MADEIRA_AUDIO_MIX_EXACT)\n- Memory: safe decommit edges (MADEIRA_DECOMMIT_GUARD), thin reservations counted by use (MADEIRA_THIN_RESERVE_LIVE), big placeholders split at 16 MB steps (MADEIRA_LAZY_PH_SPLIT), big reservations kept until the program ends (MADEIRA_STEER_OWNER), reused Mono code buffers found (MADEIRA_MONO_ALIAS_REPUBLISH)\n- Windows: each program sees its own window classes (MADEIRA_CLASS_OWN_PROCESS), windows of ended programs are removed (MADEIRA_DEAD_WINDOW_LAYER), the window lock of a killed program is freed (MADEIRA_USER_LOCK_ABORT)\n- Atomic locks in low-address programs (MADEIRA_SUBFLOOR_EXCL), safe second connect on a refused socket (MADEIRA_CONNECT_RETRY_FD)\n- Direct3D 12: command lists start with their pipeline state (MADEIRA_D3D12_INITIAL_PSO), upload sizes as D3D12 reports them (MADEIRA_D3D12_FOOTPRINT_SIZE), nothing drawn through an empty clip rectangle (MADEIRA_D3D12_EMPTY_SCISSOR), small vertex elements packed as D3D12 packs them (MADEIRA_D3D12_APPEND_ALIGN), shader settings get their own shader cache (MADEIRA_D3D12_CACHE_KEY_SETTINGS)\n- XAudio2: the built-in copy is kept (MADEIRA_XAUDIO2_KEEP_BUILTIN)\n\nOn by itself for its own games only:\n- New or updated lists: Buckshot Roulette, Black Ops III, Cities: Skylines, Company of Heroes 2, Danganronpa V3, Deep Rock Galactic, Dirt Town, FF Tactics Ivalice Chronicles, FINAL FANTASY XIII, GTA III, GTA IV, Graveyard Keeper, Half Sword Demo, Project DIVA Mega Mix+, Haven, INSIDE, Jurassic World Evolution 2, Kena, Ori and the Will of the Wisps, Persona 5 Royal, Race The Sun, Red Dead Redemption, Resident Evil 4, Riders Republic, Rise of the Tomb Raider, Roblox Studio, Rocket League, RuneScape: Dragonwilds, Songs of Syx, Sonic Frontiers, Sons Of The Forest, State of Decay 2, Steep, The Last of Us Part I, Totally Reliable Delivery Service, Trackmania, Yandere Simulator, iRacing Arcade, just volleyball, s&box\n- Guard pages guard 4 KB only, Flight Simulator 2024 (MADEIRA_GUARD_4K)\n- Memory wanted at an address iOS doesn't have, Spelunky 2 (MADEIRA_VA_HINT_PAST_END)\n- Big game programs start on a split JIT pool, Persona 5 Royal and Jurassic World Evolution 1 and 2 (MADEIRA_X64_IMAGE_AUTO_RUN)\n- Text programs may set a window title without a window, SMAPI (MADEIRA_CONSOLE_TITLE_QUIET)\n\nOff:\n- FEX: stop tracking lookup tables before freeing them (MADEIRA_FEX_LOOKUP_UNMARK_FIRST), cope with a full memory area (MADEIRA_FEX_POOL_NULL), keep values when a block is made again (MADEIRA_FEX_RESTART_SAFE), lock the thread list for code changes (MADEIRA_FEX_THREADLIST_LOCK), a finished thread's heap has no owner (MADEIRA_FEX_HEAP_OWNER), unknown interrupts end as Windows reports them (MADEIRA_FEX_INT_AV)\n- Direct3D 11: finish shader compiles before a device closes (MADEIRA_D3D11_COMPILE_JOIN), geometry shaders read the target and viewport index (MADEIRA_GS_INPUT_SIV), draw a pass larger than its depth buffer (MADEIRA_D3D11_RT_OVER_DEPTH), keep the data of command lists that run again (MADEIRA_DXMT_REPLAY_SLOTS)\n- Direct3D 12: newer fence interface (MADEIRA_D3D12_FENCE1), no meta commands (MADEIRA_D3D12_METACMD_EMPTY), typed buffers cleared with all four values (MADEIRA_D3D12_TYPED_BUF_CLEAR), closing a device frees all its memory (MADEIRA_D3D12_DEVICE_FREE)\n- Clock: right time zone for Singapore and three others (MADEIRA_TZ_INVERSE_DST), busy-wait rest allows a slower read now and then (MADEIRA_QPC_SPIN_GAPS)\n- Wine Linux: start Helldivers 2 and Back 4 Blood from Steam (MADEIRA_LINUX_STEAM)\n- Also off: MADEIRA_ALERT_KILL_WAKE, MADEIRA_CREATE_SUSPENDED, MADEIRA_CTX_REFRESH_64, MADEIRA_FAST_EVENT_RELEASE, MADEIRA_HLSL_VECTOR_TYPES, MADEIRA_IAT_SYNC_SPAN, MADEIRA_MEM_RESET_REUSE, MADEIRA_NVAPI_NULL_GPU, MADEIRA_POOL_ANON_RETURN, MADEIRA_SECTION_VIEW_GROW, MADEIRA_WAIT_SYSTEM_END, MADEIRA_WINE_NULL_ARGS, MADEIRA_D3DX9_VOLUME_RESOURCE, MADEIRA_TSO_PROBE",
+          "downloadURL": "https://github.com/camhoc/Madeira/releases/download/0.2.235-og/Madeira.Nightly.235.og.ipa",
+          "size": 405524873,
+          "minOSVersion": "18.0"
+        },
+        {
+          "version": "0.2.234",
+          "buildVersion": "234",
+          "date": "2026-12-23",
+          "localizedDescription": "Madeira Nightly 0.2.234\n\nOn by default:\n- Settings > Link Discord, hidden until the server side is live (MADEIRA_DISCORD_LINK)\n\nNew, on for everyone:\n- The Xbox library, with Game Pass subscriptions and the Game Pass catalog, by Adventures (MADEIRA_XBOX)\n- Logitech mouse: Mouse 4 and 5 report the real press and release; iPadOS asks for Bluetooth once (MADEIRA_LOGI_SIDE_BUTTONS)\n\nOn by itself for one game only:\n- Spin relief for the timer, now also for A.A.U. Black Site (MADEIRA_QPC_SPIN_RELIEF)\n- Need for Speed World: batch indexed draws (MADEIRA_NFSW_BATCH)\n- D3D12: 16-bit B4G4R4A4 textures, for Steam game 2058180 (MADEIRA_D3D12_BGRA4)\n\nOff:\n- Direct3D 11: let only one thread draw at a time (MADEIRA_D3D11_SERIALIZE)\n- D3D12: clear only the part of a texture the game names (MADEIRA_D3D12_UAV_CLEAR_RANGES)\n- Skip draws whose GPU pipeline failed to build (MADEIRA_DXMT_NIL_PSO_SKIP)\n- Direct3D 11: don't send unchanged state again (MADEIRA_DXMT_STATE_SKIP)\n- FEX: leave a thread alone while it is translating code (MADEIRA_FEX_COMPILE_GUARD)\n- FEX: take a free lock without leaving translated code (MADEIRA_FEX_FAST_LOCKS)\n- Black Ops III: check the last file reads when it ends (MADEIRA_READ_RECORD)\n- Direct3D 11: report a swap chain that has no back buffer (MADEIRA_SWAP_INIT_FAIL)\n- OpenGL: read the Zink driver name before its test context is made (MADEIRA_ZINK_NAME_EARLY)",
+          "downloadURL": "https://github.com/camhoc/Madeira/releases/download/0.2.234-og/Madeira.Nightly.234.og.ipa",
+          "size": 402645229,
+          "minOSVersion": "18.0"
+        },
+        {
+          "version": "0.2.233",
+          "buildVersion": "233",
+          "date": "2026-12-22",
+          "localizedDescription": "Madeira Nightly 0.2.233\n\nOn by default:\n- Offer the newer Steam client when a game needs it, before the game starts (MADEIRA_DOCK_CLIENT_NEED)\n- Short-map hold check walks the map entries, where short-map-wow-slot is on (MADEIRA_SHORT_MAP_HOLD_WALK)\n- Add a Game opens drives and folders you added in Settings (MADEIRA_BROWSER_FOLLOW_LINKS)\n- Stay open and offer Enable JIT when the JIT app stops answering, instead of closing after 10 seconds (MADEIRA_JIT_LOST_DEBUGGER)\n- Sending logs no longer closes the app when a log file is missing (MADEIRA_LOG_OUTBOX_GUARD)\n- A tip when a Steam game says Steam was not found (MADEIRA_STEAM_MISS_HINT)\n\nOn by itself for one game only:\n- Pause threads fully: not while they hold an engine lock, for Cat Mail Co., Football Manager 27 and STORY OF SEASONS: Grand Bazaar (MADEIRA_SUSPEND_LOCK_SAFE)\n- Keep your resolution in the game's list, for Resident Evil 0 and a few other games (MADEIRA_VMODE_SESSION_SIZE)\n\nOff:\n- Values set in a game's own .cfg file before each start, used by SpaceEngine's list (MADEIRA_GAME_CFG_SEED)\n- Social Club layout 2: hold the last 1 GB Chromium needs, for GTA V Enhanced (MADEIRA_SC2_TRUSTED_HOLD)",
+          "downloadURL": "https://github.com/camhoc/Madeira/releases/download/0.2.233-og/Madeira.Nightly.233.og.ipa",
+          "size": 397513957,
+          "minOSVersion": "18.0"
+        },
+        {
+          "version": "0.2.232",
+          "buildVersion": "232",
+          "date": "2026-12-22",
+          "localizedDescription": "Madeira Nightly 0.2.232\n\nOn by default:\n- Open drives plugged in after Madeira started, so Play works without a restart (MADEIRA_EXTERNAL_LATE_DRIVES)\n- Ask to reopen Madeira when a game's fixed address is taken (MADEIRA_FIXED_BASE_CHECK)\n- Get Help: a \"tell us in your own words\" box under \"Not what you saw?\" (MADEIRA_GET_HELP_WORDS)\n- Metal API menu: MetalVulkan and MetalCL as choices in a game's settings, cores by BOR1NG (MADEIRA_METAL_API_MENU)\n- Say when Low Power Mode or Eco mode slows a game (MADEIRA_POWER_NOTICE)\n- Upload saves and close counts as a normal end, not a crash (MADEIRA_QUIT_UPLOAD_END)\n- Roblox Studio: \"Log In via Browser\" opens a sign-in sheet and hands the answer back (MADEIRA_SIGNIN_LINK)\n- Game lists updated: Deep Rock Galactic, Teardown and Roblox Studio\n\nOn by itself for one game only:\n- Roblox Studio: starts in the Wine desktop with its own memory list (MADEIRA_ROBLOX_DESKTOP)\n- Resident Evil Requiem: translated code is kept between runs, with a file size limit (FEX_DISKCACHE, FEX_DISKCACHEMAXFILESIZE)\n- OMORI: the 32-bit helper programs get their own ntdll (MADEIRA_CHILD_NTDLL_OWN)\n- Teardown: draw commands that also change buffers are expanded (MADEIRA_D3D12_INDIRECT_EXPAND)\n- Age of Empires III: Definitive Edition: executable memory is placed next to the game's exe (MADEIRA_EXE_WINDOW_NEAR_ALLOC)\n- Plutonium: console output no longer overwrites code in the 32-bit emulator (MADEIRA_FEX_IOSB_WOW)\n- Cyberpunk 2077: executable memory that landed low is kept (MADEIRA_POOL_STRAY_KEEP)\n- Dome Keeper and a few other games: a JIT pool that came out short is filled up (MADEIRA_POOL_TOPUP)\n- BeamNG.drive: the swap file also covers the top of the emulator's arena, and a full memory map borrows Chromium's unused metadata space (MADEIRA_SC2_ARENA_TOP_SWAP, MADEIRA_SC2_META_LEND)\n- Final Fantasy X and X-2, DREDGE and OMORI: 32-bit games keep wake-ups meant for the game (MADEIRA_WOW_KEEP_ALERT)\n\nOff:\n- Fewer processes for a Chromium game, in a game's own config (MADEIRA_CHROMIUM_LEAN)\n- Give 32-bit helper programs of a 64-bit game their own ntdll (MADEIRA_EC_WOW_NTDLL)\n- FEX: stop the lock's diagnostic stack walk at the top of the stack, set in Teardown's own list (MADEIRA_FEXLOCK_WALK_BOUND)\n- FEX: give back the code buffer of a thread the game ended (MADEIRA_FEX_DEAD_THREAD_FREE)\n- FEX: programs translated one block at a time (MADEIRA_FEX_MB0_EXES)\n- A game's own line wins over madeira.cfg in the app too (MADEIRA_GAME_LINE_FIRST)\n- 0 turns the old on/off switches off (MADEIRA_OFF_VALUES)\n- Resident Evil Requiem: reserved swap (MADEIRA_RE9_RESERVED_SWAP)\n- Minecraft Dungeons II: 32 GB pools on a 16 GB boundary (MADEIRA_SC2_PA32_ALIGN16)\n- Unreal settings written before each start, used by GRIP: Combat Racing's own config (MADEIRA_UE_INI_SEED)\n- Direct3D 11: keep compressed textures compressed on iPhone 12 to 15 (MADEIRA_DXMT_BC_ASTC)\n- Free finished upload memory early (MADEIRA_DXMT_RING_TRIM)",
+          "downloadURL": "https://github.com/camhoc/Madeira/releases/download/0.2.232-og/Madeira.Nightly.232.og.ipa",
+          "size": 397394889,
+          "minOSVersion": "18.0"
+        },
+        {
+          "version": "0.2.231",
+          "buildVersion": "231",
+          "date": "2026-12-22",
+          "localizedDescription": "Madeira Nightly 0.2.231\n\nOn by default:\n- Battle.net's installer now starts with Battle.net's own tested settings, and Battle.net's own log reaches ours (MADEIRA_BATTLE_NET_SETUP_LIST)\n- Epic: DLC you own is installed with the game (MADEIRA_EPIC_DLC)\n- Per-game fix lines are written into Madeira's log, so a shared log shows which fixes ran (MADEIRA_FIX_LINES_TO_LOG)\n- Sending a game's log to Get Help after the game ends no longer stops Madeira while the run is cut out of the log (MADEIRA_GETHELP_RUN_STREAM)\n- Ubisoft games: Ubisoft Connect's installer is not run again for each new Ubisoft game, and its install folder is written to the registry when missing (MADEIRA_INSTALL_SKIP_LAUNCHER, MADEIRA_INSTALL_LAUNCHER_REGISTRY)\n- Play on a game whose drive did not open says so, instead of \"Choose an executable\" (MADEIRA_PLAY_DRIVE_MESSAGE)\n- One press of Play on a Steam game is counted once in the log (MADEIRA_PLAY_ONCE)\n- Resident Evil Requiem and its demo: newer recommended settings lists (MADEIRA_RE9_LISTS)\n- Steam Cloud checks no longer fail, hold Play or stop an upload (MADEIRA_STEAM_CLOUD_DEDUPE, MADEIRA_STEAM_CLOUD_RESUME, MADEIRA_STEAM_JOB_REPLIES)\n- Session summary: GPU load, power modes and one line per long frame (MADEIRA_SUMMARY_SPEED)\n\nOn by itself for one game only:\n- Final Fantasy XIII, Resident Evil 6, SpaceEngine, Hearts of Iron IV and SpeedRunners: constant crackle, the game is asked for sound sooner (MADEIRA_AUDIO_RETRY_MS)\n- Sonic X Shadow Generations and Sonic Racing CrossWorlds: an automatic fix that got the game further is kept (MADEIRA_AUTO_FIX_KEEP_FURTHER)\n- Raft, RimWorld, Hollow Knight: Silksong, Caves of Qud and other Mono games: a resumed thread leaves the 16 bytes below its stack alone (MADEIRA_EMU_DISPATCH_GAP)\n- Hard Reset Redux: the free start of the game's fixed address is kept (MADEIRA_EXE_WINDOW_SHORT)\n- FTL and Resident Evil Requiem: the emulator saves the direction flag before every instruction and stores before it sets the carry (MADEIRA_FEX_FLUSH_DIRECTION, MADEIRA_FEX_STORE_BEFORE_FLAGS)\n- Age of Empires II: Definitive Edition: the orphan-lock check reads the lock without a fault (MADEIRA_ORPHAN_SAFE_READ)\n- Rocket League, SpaceEngine and Hearts of Iron IV: the JIT pool is sized to what the game used before (MADEIRA_POOL_FIT)\n- Drunken Goddess Reflux: smaller allocator slots, so the 48 GiB reserve no longer fails (MADEIRA_PUKEY_BINNED3_AUTO)\n- State of Decay 2, Dark Souls III, ASTLIBRA and Slay the Spire 2: a thread that busy-waits on the clock rests (MADEIRA_QPC_SPIN_RELIEF)\n- Trackmania, Far Cry 3 and 4, Watch Dogs, Combat Master and Ubisoft Connect: a program writes its own memory, with room kept above its ntdll for hook code and the emulator's memory area kept apart (MADEIRA_SELF_WRITE, MADEIRA_SELF_WRITE_PRIVATE, MADEIRA_X64_HOOK_ZONE, MADEIRA_RESERVED_MERGE_GUARD)\n- GTA III and Vice City: 16-bit and 8-bit screen modes are listed (MADEIRA_VMODE_DEPTHS)\n- A few small games that open a Vulkan window with Vulkan off: the loader answers \"no driver\" (MADEIRA_VULKAN_OFF_ICD)\n- Black Ops III: window-procedure pointers lie inside their module (MADEIRA_WNDPROC_PE)\n- The Henry Stickmin Collection: the 32-bit plain-memory setting is read again on every call (MADEIRA_WOW_RWX_PLAIN_REREAD)\n- Assassin's Creed, Borderlands 2 and Batman: Arkham games: room for one more 32-bit program at once on a small address map (MADEIRA_WOW_SMALL_VA_SLOTS)\n- F1 2013 and other XAudio2 2.7 games: Wine's XAudio2 2.7 stays when Microsoft's is not installed (MADEIRA_XAUDIO2_KEEP_BUILTIN)\n\nOff:\n- Native ARM64 programs: each library's own thread storage, for BeamNG.drive's own config (MADEIRA_ARM64_TLS_SYNC)\n- Start another program of the same game, for BeamNG.drive's own config (MADEIRA_CHILD_SWAP)\n- Direct3D 11: check a replaced texture for read and write overlap, with env.MADEIRA_DXMT_HAZARD_REBIND = 1 (MADEIRA_DXMT_HAZARD_REBIND)\n- Overwatch 2: record what ran before it decides to quit, log only (MADEIRA_EC_EXIT_HINT_TRACE)\n- Automatic choice: SDL games as a generic HID gamepad (MADEIRA_PAD_AUTO_SDL_HID)\n- Steam launch error 46: say what it means, with env.MADEIRA_STEAM_46_WORDS = 1 (MADEIRA_STEAM_46_WORDS)\n- SDL games: raw input controller driver (SDL_JOYSTICK_RAWINPUT)\n\nAlso in this build (their defaults are not proven from the code):\n- A game started by a small starter program gets a desktop window, so it can make its own window (MADEIRA_CHILD_DESKTOP_CLASS)\n- 32-bit games on the 454 GB address map get a smaller emulator arena when the 32-bit window takes the room (MADEIRA_SHORT_MAP_SLOT_ARENA)\n- Touch controller: a button press lasts at least a set time, so quick taps are not lost (MADEIRA_TOUCH_PAD_MIN_HOLD_MS)",
+          "downloadURL": "https://github.com/camhoc/Madeira/releases/download/0.2.231-og/Madeira.Nightly.231.og.ipa",
+          "size": 366628643,
+          "minOSVersion": "18.0"
+        },
+        {
+          "version": "0.2.230",
+          "buildVersion": "230",
+          "date": "2026-12-22",
+          "localizedDescription": "Madeira Nightly 0.2.230\n\nOn by default:\n- Windows desktop: drag shortcut icons; they snap to a grid and keep their places (MADEIRA_DESKTOP_MOVABLE_ICONS)\n- The in-game 60 / 40 / 30 FPS limit now also holds games that draw with Vulkan (MADEIRA_VK_FPS_CAP)\n- Touch controls: key and mouse buttons get \"Rapid fire (hold repeats)\" with a presses-a-second slider, asked for by Sambecat (MADEIRA_TOUCH_RAPID)\n- Windows crash codes get a \"What it means / Probably\" line in the alert and in madeira-summary.txt (MADEIRA_CRASH_WORDS)\n- Performance overlay: SWAP now shows the swap storage really used and SWAP A/S shows the address space it backs, suggested by spidy123222 (MADEIRA_SWAP_DISK_OVERLAY)\n- Steam downloads: a DLC whose files sit in its own product info, like Cyberpunk 2077: Phantom Liberty, is listed and downloaded, reported by bouza (MADEIRA_STEAM_DLC_OWN_DEPOTS)\n\nOn by itself for one game only:\n- S.T.A.L.K.E.R. Shadow of Chernobyl, Clear Sky and Call of Pripyat: the shader compiler accepts the word point and six more words as names, register(ps, c0) style reservations, and a ps_1_x texld retry as ps_2_0 (MADEIRA_HLSL_POINT_NAME, MADEIRA_HLSL_KEYWORD_NAMES, MADEIRA_HLSL_REGISTER_TARGET, MADEIRA_HLSL_SM1_TEXLD)\n- Garry's Mod: a token query with no SID no longer crashes wow64 (MADEIRA_WOW64_TOKEN_NULL_SID)\n- Far Cry 3 and Trackmania: overlapped I/O polls let system completions run (MADEIRA_OVERLAPPED_SYSTEM_APC)\n\nOff:\n- MessageBoxTimeout closes its box when the time is up, with env.MADEIRA_MSGBOX_TIMEOUT = 1 in the game's config (MADEIRA_MSGBOX_TIMEOUT)\n- DirectInput survives a 32-bit game callback that cleans the stack the wrong way, with env.MADEIRA_DINPUT_CDECL_CALLBACKS = 1 (MADEIRA_DINPUT_CDECL_CALLBACKS)\n- DXMT refuses a texture size no Apple GPU accepts, with env.DXMT_MTL_TEX_FAIL = 1 (DXMT_MTL_TEX_FAIL)\n- Frame generation: a spare interpolator and a switch-off below iOS 26, only where a game's Frame generation setting is on (MADEIRA_FRAMEGEN)",
+          "downloadURL": "https://github.com/camhoc/Madeira/releases/download/0.2.230-og/Madeira.Nightly.230.og.ipa",
+          "size": 366405722,
+          "minOSVersion": "18.0"
+        },
+        {
+          "version": "0.2.229",
+          "buildVersion": "229",
+          "date": "2026-12-21",
+          "localizedDescription": "Madeira Nightly 0.2.229\n\nOn by default:\n- Settings > Madeira Dock > Steam client: pick the January 2026 (still the default), September 2026 or November 2026 Steam client, then tap Switch (MADEIRA_DOCK_CLIENT_CHOICE)\n- 39 more games get recommended settings, only the games that had no list before (Reset to Recommended on the game's page) (MADEIRA_PORTED_LISTS, lists by bouza)\n- A game set to Wine Linux starts on Wine iOS by itself, with the reason shown, when the device has the small memory map or the game's anti-cheat is off (MADEIRA_LINUX_AUTO_WINDOWS)\n- Game lists updated: NieR:Automata, GTA V Enhanced, TEKKEN 8, Forza Horizon 5, SpaceEngine and Pacific Drive\n\nOff:\n- 32-bit Direct3D 8 games: run on DXMT's Direct3D 9 with env.MADEIRA_D3D8 = d3d9 in the game's config (MADEIRA_D3D8, by bouza)\n- 32-bit DirectDraw games: run on cnc-ddraw with env.MADEIRA_DDRAW = cnc in the game's config (MADEIRA_DDRAW, by bouza)\n- Resident Evil 4 (2005): upload only the vertices a draw reads, with env.DXMT_D9_VB_RANGE = 1 in the game's config (DXMT_D9_VB_RANGE, by bouza)\n- Fallout New Vegas: sound crash fix, with env.MADEIRA_DSOUND_FREE_QUARANTINE = 1 in the game's config (MADEIRA_DSOUND_FREE_QUARANTINE)\n",
+          "downloadURL": "https://github.com/camhoc/Madeira/releases/download/0.2.229-og/Madeira.Nightly.229.og.ipa",
+          "size": 366330653,
+          "minOSVersion": "18.0"
+        },
+        {
+          "version": "0.2.225",
+          "buildVersion": "225",
+          "date": "2026-12-21",
+          "localizedDescription": "Madeira Nightly 0.2.225\n\nOn by default:\n- The FPS overlay shows the real memory limit.\n- Digimon Story Time Stranger gets recommended settings.\n- Rocket League (Steam and Epic) gets recommended settings with more memory room (swap).\n\nOff:\n- Wine 12.0-rc2 video and web fixes (16 upstream Wine fixes), turned on in Digimon Story Time Stranger's recommended settings (MADEIRA_WINE12_FIXES, selection by emrah1818)\n",
+          "downloadURL": "https://github.com/camhoc/Madeira/releases/download/0.2.225-og/Madeira.Nightly.225.og.ipa",
+          "size": 365300883,
+          "minOSVersion": "18.0"
+        },
+        {
+          "version": "0.2.224",
+          "buildVersion": "224",
+          "date": "2026-12-21",
+          "localizedDescription": "Madeira Nightly 0.2.224\n\nOn by default:\n- Touch controls: 8-way D-pad, and Latch on controller buttons (MADEIRA_TOUCH_DPAD8, MADEIRA_PAD_LATCH)\n- Touch controls: drag while a button is held, typed button size, left and right click sides on a look zone, swipes that step through number keys, and managing layouts outside a game are now on (MADEIRA_BUTTON_DRAG, MADEIRA_BUTTON_SIZE_TOOLS, MADEIRA_LOOK_CLICK_SIDES, MADEIRA_SWIPE_COUNT, MADEIRA_LAYOUT_MANAGER)\n- A game's own fixes turn on by themselves for that game (MADEIRA_GAME_FIXES_AUTO)\n- Get Help reports include the Wine Linux game log (MADEIRA_HELP_LINUX_LOG)\n- Swap turns on by itself on devices with a small memory map (MADEIRA_SWAP_SMALL_MAP, VertXcorporation)\n- New and updated recommended settings (Reset to Recommended on the game's page): Resident Evil Requiem, State of Decay 2, Pacific Drive (MADEIRA_BRING_BACK_LISTS)\n\nOff:\n- Vulkan games: try MetalVulkan instead of MoltenVK with vulkan = metalvulkan in the game's config (MADEIRA_METALVULKAN, MetalVulkan by BOR1NG)\n- Forza Horizon 5: extra fix (MADEIRA_SELF_VM_WRITE)\n- Euro Truck Simulator 2 and American Truck Simulator: extra fix (MADEIRA_TINY_WINDOW_FIX)\n- Direct3D 12 games: extra fix (MADEIRA_D3D12_DXBC_SLOTS)\n- SpaceEngine: more memory details in the log, not a fix (MADEIRA_MEM_BREAKDOWN)\n- Yakuza Kiwami R: extra fix (MADEIRA_EXE_WINDOW_END_PARENT_IN_WAIT)\n- Drunken Goddess Reflux: video fixes (MADEIRA_NV12, MADEIRA_WG_AVC_APERTURE; NV12 by VertXcorporation)\n- Hotline Miami, The Binding of Isaac and FEZ: extra fix (MADEIRA_SHORT_MAP_HOLD_WALK)\n- TrackMania Nations Forever: extra fix (DXMT_D3D9_DEC3N_FETCH)\n\n",
+          "downloadURL": "https://github.com/camhoc/Madeira/releases/download/0.2.224-og/Madeira.Nightly.224.og.ipa",
+          "size": 365288724,
+          "minOSVersion": "18.0"
+        },
+        {
+          "version": "0.2.221",
+          "buildVersion": "221",
+          "date": "2026-12-20",
+          "localizedDescription": "Madeira Nightly 0.2.221\n\nOn by default:\n- Game pages list \"New fixes for this game\", with a switch for each, so no config lines are needed (MADEIRA_FIX_TOGGLES)\n\nOff:\n- FIFA 12: reopen the desktop for a game started by its launcher (MADEIRA_CHILD_DESKTOP_REOPEN)\n- FIFA 12: limit graphics memory kept for reuse (MADEIRA_DXMT_DYN_KEEP_MB)\n- Rocket League on Wine Linux: start without anti-cheat, offline modes only (MADEIRA_LINUX_NOEAC)\n- Rocket League on Wine Linux: size the memory limit to your device (MADEIRA_LINUX_RAM_BUDGET)\n- Touch controls: drag while a button is held (MADEIRA_BUTTON_DRAG)\n- Touch controls: typed button size, same size as, duplicate (MADEIRA_BUTTON_SIZE_TOOLS)\n- Touch controls: left and right click sides on a look zone (MADEIRA_LOOK_CLICK_SIDES)\n- Touch controls: swipes can step through number keys (MADEIRA_SWIPE_COUNT)\n- Touch controls: manage layouts outside a game (MADEIRA_LAYOUT_MANAGER)\n- Ask once more for executable memory when the first request is refused (MADEIRA_POOL_RX_RETRY)\n- BioShock (2007): collect more crash details, not a fix (MADEIRA_FREE_ORIGIN32)\n- Fallout: New Vegas (Epic): start the game instead of the launcher (MADEIRA_EPIC_PROGRAM)\n- FINAL FANTASY XIII: fix for closing when started from its launcher (MADEIRA_WR_STRIP_NOEXEC)\n- Some 32-bit games, such as FIFA 12, F1 2013 and Mirror's Edge: let a Windows service start (MADEIRA_SCM_WOW64_NATIVE)\n\nDead Space has a switch on its game page too (d3d12-pso-cached-blob = 1). Madeira now also logs any missing 32-bit files.\n",
+          "downloadURL": "https://github.com/camhoc/Madeira/releases/download/0.2.221-og/Madeira.Nightly.221.og.ipa",
+          "size": 362005937,
+          "minOSVersion": "18.0"
+        },
+        {
+          "version": "0.2.216",
+          "buildVersion": "216",
+          "date": "2026-12-18",
+          "localizedDescription": "Madeira Nightly 0.2.216\n\nOn by default:\n- Game logs now upload after every run, and can be turned off in Settings > Logs > Send crash reports (MADEIRA_LOG_OUTBOX, MADEIRA_LOG_EVERY_RUN)\n- Wine Linux is the default only for the Epic Games copy of Rocket League (MADEIRA_LINUX_DEFAULT)\n- Black Ops III recommended settings (MADEIRA_BO3_LIST)\n- Fix this game offers fixes from known log patterns (MADEIRA_AUTO_FIX_LOG_RULES)\n\nOff:\n- Auto-fix by itself: nothing is applied without a tap (MADEIRA_AUTO_FIX_SELF)\n\nRecommended settings lists updated:\n- A.A.U. Black Site\n- Dawn of Defiance\n- Hollow Knight\n- Library of Ruina\n- Lunar Eclipse\n- Minecraft Dungeons\n- Project Zomboid\n- TEKKEN 8\n- White Knuckle\n",
+          "downloadURL": "https://github.com/camhoc/Madeira/releases/download/0.2.216-og/Madeira.Nightly.216.og.ipa",
+          "size": 361751285,
+          "minOSVersion": "18.0"
+        },
+        {
+          "version": "0.2.215",
+          "buildVersion": "215",
+          "date": "2026-12-17",
+          "localizedDescription": "Madeira Nightly 0.2.215\n\nWhat's New\n- Wine Linux is back: pick it per game under Game details > Engine (download the Linux runtime first), with the Easy Anti-Cheat Linux option. Wine Linux engine by @twentyrru, using work by Zagrios\n- Rocket League: recommended settings are back\n- OpenGL: WineMetalGL is back (experimental), updated to 4.8.1, with an OpenGL picker\n- Engine: several older emulation and Vulkan fixes are back\n- EA: games bought on Steam show in the EA library; installs keep files already copied over\n- FPS counter: shows STALL when a game stops drawing\n- Files missing from recent builds are included again\n",
+          "downloadURL": "https://github.com/camhoc/Madeira/releases/download/0.2.215-og/Madeira.Nightly.215.og.ipa",
+          "size": 361615980,
+          "minOSVersion": "18.0"
+        },
+        {
+          "version": "0.2.212",
+          "buildVersion": "212",
+          "date": "2026-12-17",
+          "localizedDescription": "Madeira Nightly 0.2.212\nA test build. Some files are missing from it: OpenGL (WineMetalGL), the MFC runtime, ARM64 Vulkan and wineconsole. It has no Wine Linux. 0.2.215 brings them back.\n\n- Small additions since 0.2.209, switched off until they have been tested\n",
+          "downloadURL": "https://github.com/camhoc/Madeira/releases/download/0.2.212-og/Madeira.Nightly.212.og.ipa",
+          "size": 264979825,
+          "minOSVersion": "18.0"
+        },
+        {
+          "version": "0.2.209",
+          "buildVersion": "209",
+          "date": "2026-12-14",
+          "localizedDescription": "Madeira Nightly 0.2.209\nEverything since 0.2.181.\n\nWhat's New\n- Game page: a simpler page with Display, Controls and Fixes; the rest is under Advanced\n- Game Jolt: paste a game's link in Settings to add it\n- Graphics presets: pick a preset for a game\n- Unity game options: a tidier page\n\nGames (not yet tested on a device)\n- New recommended settings: Batman: Arkham Asylum, Deep Rock Galactic, Hollow Knight: Silksong, Mewgenics, RimWorld, Supermarket Simulator, Terraria\n\nEngine\n- Many crash and stability fixes in Direct3D, FEX, Wine and the iOS layer\n- Newer Metal Shader Converter (4.0.3, off by default)\n- Some new fixes are included but switched off until they have been tested\n",
+          "downloadURL": "https://github.com/camhoc/Madeira/releases/download/0.2.209-og/Madeira.Nightly.209.og.ipa",
+          "size": 264924022,
+          "minOSVersion": "18.0"
+        },
+        {
+          "version": "0.2.181",
+          "buildVersion": "181",
+          "date": "2026-11-29",
+          "localizedDescription": "Madeira Nightly 0.2.181\nEverything since 0.2.180.\nSo far the iPhone build is untested on a device; on iPad it has passed launch and game checks (LEGO Star Wars passed, more in progress).\n\nWhat's New\n- Steam online status: Madeira no longer says you're offline while the JIT shortcut has mobile data switched off (not yet tested on cellular)\n- Library: Select several games and delete them at once; touch and hold a game to Uninstall\n- Stores: a Windows Desktop button, with Add a Free Game and Steam Workshop in the + menu; sign-in is in Settings\n- Add a Free Game: a new sheet\n- Quit game: if a game is still running 30 seconds later, Madeira closes itself (not for games started through Madeira Dock)\n- Storage: rows open their folder in Files; the recycle bins can be emptied\n- Steam Big Picture: off by default, in Settings > Appearance\n- Steam: import a controller layout\n- Downloads: optionally use Wi-Fi and cellular together (off by default, uses mobile data)\n- Graphics packages (experimental): import a .wcp package for one game\n- Get Help: tidier screens and a \"Game stuck? Get Help\" row in the in-game menu\n\nGames (not yet tested on a device)\n- Brown Dust II: fix for the installer's \"Path not found\" error and for the white screen\n- Other 32-bit Delphi programs and Unity games get those two fixes automatically\n- New recommended settings: Halo: The Master Chief Collection, Euro Truck Simulator 2, Resident Evil 5, The Planet Crafter, Welcome to Elderfield, Yume Nikki\n- Updated: Cyberpunk 2077, Project Zomboid, Subnautica 2\n- Halo: MCC can start without Easy Anti-Cheat (offline only)\n\nSteam client\n- The desktop Steam client no longer updates itself to a build Madeira Dock can't use\n- Optional repair for an unsupported client (env.MADEIRA_DOCK_CLIENT_RESEED = 1)\n\nEngine\n- Many crash and stability fixes in Direct3D, FEX, Wine and the iOS layer\n- Updated KosmicKrisp, DXVK and vkd3d-proton\n- Bad audio samples are silenced instead of playing as noise",
+          "downloadURL": "https://github.com/camhoc/Madeira/releases/download/0.2.181-og/Madeira.Nightly.181.og.ipa",
+          "size": 235710936,
+          "minOSVersion": "18.0"
+        },
+        {
+          "version": "0.2.180",
+          "buildVersion": "180",
+          "date": "2026-11-26",
+          "localizedDescription": "Madeira Nightly 0.2.180\nEverything since 0.2.101 (the version number now matches the build number).\n\nApp\n- Storage screen: see what uses space, remove several games at once, and choose whether their files go too\n- Store pages: Install and Update work from the sheet, and it no longer reopens after you close it\n- Remove from Library: the confirmation now appears on the page you are on\n- Steam: pick the download server in Settings\n- About: shows the version and whether a newer build exists\n- Clearer default resolution label; overlays follow the screen's orientation\n\nControls\n- Attempted fix for controllers that did nothing in Madeira but worked in other apps\n- Option to swap A/B and X/Y on any controller\n- The mouse stick can be turned off from the config\n\nGame fixes (not yet tested on a device)\n- Baldur's Gate 3: Madeira Dock starts the game without Larian's launcher\n- Grounded: recommended settings start the game program directly\n- Stray and other Unreal games: fix for the \"Microsoft Visual C++ Runtime\" box\n- Resident Evil Requiem: new memory settings (turn off with pool-low = 0)\n- Subnautica 2: settings against an early crash\n- Fallout 4: fix for a crash shortly after Play\n- RimWorld: attempt at the blank menu text\n- Garry's Mod: opt-in fix for its folder check (env.MADEIRA_PLAIN_DIR_LINKS = 1)\n- Madeira Dock: retries instead of failing with error 41; games whose program sits in a subfolder find their DLLs\n- Elden Ring: can start without Easy Anti-Cheat (offline only)\n- GTA IV: opt-in wait for its Rockstar launcher pipe\n- Extra logging for Halo: MCC, R.E.P.O. and some crashes\n\nOptional font: the app includes Liberation Sans (SIL Open Font License), renamed to \"Arial\", for games that show no text without it. It is off; turn it on with env.MADEIRA_ARIAL_FONT = 1.",
+          "downloadURL": "https://github.com/camhoc/Madeira/releases/download/0.2.180-og/Madeira.Nightly.180.og.ipa",
+          "size": 234996705,
+          "minOSVersion": "18.0"
+        },
+        {
+          "version": "0.2.101",
+          "buildVersion": "179",
+          "date": "2026-11-24",
+          "localizedDescription": "Madeira Nightly 0.2.101\nEverything since 0.2.100.\n\n- Controller: claims controller input again if the first try at app start was too early\n- Touch mode: a tap moves the pointer first, then clicks\n- Left 4 Dead 2: downloaded Workshop add-ons are copied where the game looks for them\n- Madeira Dock: games with no .exe launch option use the best non-beta Windows option\n- Touch controls: a stick zone can move the mouse\n- Touch controls: a stick zone can hold an extra action when pushed far\n- Gyro aim: more activation buttons and an on-screen Gyro button\n- Touch controls: buttons can latch and press a second key\n- Touch controls: button opacity and colour\n- Fix for the Visual C++ installer failing in some Unreal games\n- Baldur's Gate 3 launcher: room for the fourth Chromium memory pool\n\nNot yet device-tested.",
+          "downloadURL": "https://github.com/camhoc/Madeira/releases/download/0.2.101-og/Madeira.Nightly.0.2.101.og.ipa",
+          "size": 234182560,
+          "minOSVersion": "18.0"
+        },
+        {
+          "version": "0.2.100",
+          "buildVersion": "178",
+          "date": "2026-11-24",
+          "localizedDescription": "Madeira Nightly 0.2.100\nEverything since 0.2.95.\n\n- New look: more screens use Apple's standard style\n- Controllers on iPad: no more second (blue) highlight on menus\n- DX12 games: newer KosmicKrisp, and compiled shaders are saved, so later launches start faster\n- Steam: the Launch arguments field now works when \"The game\" is picked\n- Touch camera: in Relative mode, finger camera follows your sensitivity setting\n- Mouse lock (iPad): keeps asking again if iPadOS says no at first\n- Tap to click: better timing for taps and tap-and-hold\n- Game Dock: finds PhysX and other installers in every Steam library\n- Raft reaches the main menu\n- Left 4 Dead 2 start fix\n- Batman: Arkham games reach the title screen with PhysX\n\nKnown: Baldur's Gate 3 and Black Ops 3 still close early.",
+          "downloadURL": "https://github.com/camhoc/Madeira/releases/download/0.2.100-og/Madeira.Nightly.0.2.100.og.ipa",
+          "size": 234045664,
+          "minOSVersion": "18.0"
+        },
+        {
+          "version": "0.2.95",
+          "buildVersion": "173",
+          "date": "2026-11-23",
+          "localizedDescription": "Madeira Nightly 0.2.95 (build 173)\nA nightly build for testers.\n\nContains code ported from MetalSharp (AGPL-3.0) by BOR1NG (Avery Felts), code from MetalSharp-Wine (LGPL-2.1) and MetalSharp's FEX patches (MIT), and from Mullion (LGPL-2.1-or-later). Full source for this build is on its release page.",
+          "downloadURL": "https://github.com/camhoc/Madeira/releases/download/0.2.95-og/Madeira.Nightly.0.2.95.og.ipa",
+          "size": 231642818,
+          "minOSVersion": "18.0"
+        },
+        {
+          "version": "0.2.72",
+          "buildVersion": "150",
+          "date": "2026-11-21",
+          "localizedDescription": "Madeira Nightly 0.2.72 (build 150)\nEverything big since 0.2.32.\n\n- Wine 11.22, plus newer FEX and DXMT\n- DirectX 12 games start and show a picture again\n- Resident Evil Village plays full screen with its videos (use Wi-Fi)\n- Slay the Spire 2 black screen fixed\n- Deep Rock Galactic runs great on DX11 (DX12 doesn't start yet)\n- LEGO Star Wars: The Complete Saga draws its world again\n- Battle.net launcher opens again\n- DirectX badge and Console look\n\nKnown: Overwatch 2 and Black Ops III don't get in game yet.",
+          "downloadURL": "https://github.com/camhoc/Madeira/releases/download/0.2.72-og/Madeira.Nightly.0.2.72.ipa",
+          "size": 226957947,
+          "minOSVersion": "18.0"
+        }
+      ],
+      "screenshotURLs": [],
+      "appPermissions": {
+        "entitlements": [],
+        "privacy": {}
+      }
+    }
+  ],
+  "news": [
+    {
+      "title": "Madeira 0.3.6",
+      "identifier": "madeira-0.3.6",
+      "caption": "Snow, lights and fireworks for Christmas, a Pause button in the in-game menu, vibration with touch controls, and many repairs for games that stall or crash.",
+      "date": "2026-12-24",
+      "tintColor": "#E8772E",
+      "imageURL": "https://raw.githubusercontent.com/domainus/Madeira/main/news/news-card.png",
+      "url": "https://github.com/willfaust/Madeira/releases/tag/v0.3.6",
+      "appID": "com.willfaust.madeora",
+      "notify": true
+    },
+    {
+      "title": "Madeira 0.3.4",
+      "identifier": "madeira-0.3.4",
+      "caption": "Madeira tries known fixes by itself when a game fails the same way twice, safer downloads and save backups, GOG cloud saves are back, and many repairs for games that stall or crash.",
+      "date": "2026-12-24",
+      "tintColor": "#E8772E",
+      "imageURL": "https://raw.githubusercontent.com/domainus/Madeira/main/news/news-card.png",
+      "url": "https://github.com/willfaust/Madeira/releases/tag/v0.3.4",
+      "appID": "com.willfaust.madeora",
+      "notify": true
+    },
+    {
+      "title": "Madeira Nightly 0.2.236",
+      "identifier": "nightly-0.2.236",
+      "caption": "MIDI music, screen effects, smooth motion, the Amazon store, GOG and Xbox cloud saves, and many repairs for games that stall or crash.",
+      "date": "2026-12-23",
+      "tintColor": "#E8772E",
+      "imageURL": "https://raw.githubusercontent.com/domainus/Madeira/main/news/news-card.png",
+      "url": "https://github.com/camhoc/Madeira/releases/tag/0.2.236-og",
+      "appID": "com.willfaust.madeora",
+      "notify": true
+    },
+    {
+      "title": "Madeira Nightly 0.2.235",
+      "identifier": "nightly-0.2.235",
+      "caption": "Choose Wine iOS or Wine Linux per game, new and updated game lists, and fixes for games that stall or crash. Xbox sign-in no longer closes the app.",
+      "date": "2026-12-23",
+      "tintColor": "#E8772E",
+      "imageURL": "https://raw.githubusercontent.com/domainus/Madeira/main/news/news-card.png",
+      "url": "https://github.com/camhoc/Madeira/releases/tag/0.2.235-og",
+      "appID": "com.willfaust.madeora",
+      "notify": true
+    },
+    {
+      "title": "Madeira Nightly 0.2.234",
+      "identifier": "nightly-0.2.234",
+      "caption": "The Xbox library with Game Pass, Logitech mouse side buttons, Settings > Link Discord, and fixes for games that stall or crash.",
+      "date": "2026-12-23",
+      "tintColor": "#E8772E",
+      "imageURL": "https://raw.githubusercontent.com/domainus/Madeira/main/news/news-card.png",
+      "url": "https://github.com/camhoc/Madeira/releases/tag/0.2.234-og",
+      "appID": "com.willfaust.madeora",
+      "notify": true
+    },
+    {
+      "title": "Madeira Nightly 0.2.233",
+      "identifier": "nightly-0.2.233",
+      "caption": "Steam client offer for games that need it, a tip when Steam is not found, JIT app stays open, and fixes for games that stall or crash.",
+      "date": "2026-12-22",
+      "tintColor": "#E8772E",
+      "imageURL": "https://raw.githubusercontent.com/domainus/Madeira/main/news/news-card.png",
+      "url": "https://github.com/camhoc/Madeira/releases/tag/0.2.233-og",
+      "appID": "com.willfaust.madeora",
+      "notify": true
+    },
+    {
+      "title": "Madeira Nightly 0.2.232",
+      "identifier": "nightly-0.2.232",
+      "caption": "Metal API menu, late drive opening, Roblox Studio sign-in, Low Power notice, and per-game fixes for several games.",
+      "date": "2026-12-22",
+      "tintColor": "#E8772E",
+      "imageURL": "https://raw.githubusercontent.com/domainus/Madeira/main/news/news-card.png",
+      "url": "https://github.com/camhoc/Madeira/releases/tag/0.2.232-og",
+      "appID": "com.willfaust.madeora",
+      "notify": true
+    },
+    {
+      "title": "Madeira Nightly 0.2.231",
+      "identifier": "nightly-0.2.231",
+      "caption": "Steam Cloud, Epic DLC, Battle.net and Ubisoft launcher fixes, steadier Play counting, and per-game fixes for many games.",
+      "date": "2026-12-22",
+      "tintColor": "#E8772E",
+      "imageURL": "https://raw.githubusercontent.com/domainus/Madeira/main/news/news-card.png",
+      "url": "https://github.com/camhoc/Madeira/releases/tag/0.2.231-og",
+      "appID": "com.willfaust.madeora",
+      "notify": true
+    },
+    {
+      "title": "Madeira Nightly 0.2.230",
+      "identifier": "nightly-0.2.230",
+      "caption": "Rapid fire on touch buttons, a movable Windows desktop, plain words for crash codes and a Phantom Liberty download fix.",
+      "date": "2026-12-22",
+      "tintColor": "#E8772E",
+      "imageURL": "https://raw.githubusercontent.com/domainus/Madeira/main/news/news-card.png",
+      "url": "https://github.com/camhoc/Madeira/releases/tag/0.2.230-og",
+      "appID": "com.willfaust.madeora",
+      "notify": true
+    },
+    {
+      "title": "Madeira Nightly 0.2.229",
+      "identifier": "nightly-0.2.229",
+      "caption": "Steam client picker, 39 more game lists, and Direct3D 8 and DirectDraw options for older games.",
+      "date": "2026-12-21",
+      "tintColor": "#E8772E",
+      "imageURL": "https://raw.githubusercontent.com/domainus/Madeira/main/news/news-card.png",
+      "url": "https://github.com/camhoc/Madeira/releases/tag/0.2.229-og",
+      "appID": "com.willfaust.madeora",
+      "notify": true
+    },
+    {
+      "title": "Madeira Nightly 0.2.225",
+      "identifier": "nightly-0.2.225",
+      "caption": "Wine 12 fixes (off), memory limit in the FPS overlay, and Digimon Story Time Stranger settings.",
+      "date": "2026-12-21",
+      "tintColor": "#E8772E",
+      "imageURL": "https://raw.githubusercontent.com/domainus/Madeira/main/news/news-card.png",
+      "url": "https://github.com/camhoc/Madeira/releases/tag/0.2.225-og",
+      "appID": "com.willfaust.madeora",
+      "notify": true
+    },
+    {
+      "title": "Madeira Nightly 0.2.224",
+      "identifier": "nightly-0.2.224",
+      "caption": "8-way D-pad and Latch, new recommended settings, and a MetalVulkan option for Vulkan games.",
+      "date": "2026-12-21",
+      "tintColor": "#E8772E",
+      "imageURL": "https://raw.githubusercontent.com/domainus/Madeira/main/news/news-card.png",
+      "url": "https://github.com/camhoc/Madeira/releases/tag/0.2.224-og",
+      "appID": "com.willfaust.madeora",
+      "notify": true
+    },
+    {
+      "title": "Madeira Nightly 0.2.221",
+      "identifier": "nightly-0.2.221",
+      "caption": "Game pages now list new fixes with a switch for each.",
+      "date": "2026-12-20",
+      "tintColor": "#E8772E",
+      "imageURL": "https://raw.githubusercontent.com/domainus/Madeira/main/news/news-card.png",
+      "url": "https://github.com/camhoc/Madeira/releases/tag/0.2.221-og",
+      "appID": "com.willfaust.madeora",
+      "notify": true
+    },
+    {
+      "title": "Madeira Nightly 0.2.216",
+      "identifier": "nightly-0.2.216",
+      "caption": "Game logs now upload after every run (off switch: Settings > Logs > Send crash reports).",
+      "date": "2026-12-18",
+      "tintColor": "#E8772E",
+      "imageURL": "https://raw.githubusercontent.com/domainus/Madeira/main/news/news-card.png",
+      "url": "https://github.com/camhoc/Madeira/releases/tag/0.2.216-og",
+      "appID": "com.willfaust.madeora",
+      "notify": true
+    },
+    {
+      "title": "Madeira Nightly 0.2.215",
+      "identifier": "nightly-0.2.215",
+      "caption": "Wine Linux, Rocket League settings and OpenGL are back. Not tested on a device yet: please send a log with Get Help if something breaks.",
+      "date": "2026-12-17",
+      "tintColor": "#E8772E",
+      "imageURL": "https://raw.githubusercontent.com/domainus/Madeira/main/news/news-card.png",
+      "url": "https://github.com/camhoc/Madeira/releases/tag/0.2.215-og",
+      "appID": "com.willfaust.madeora",
+      "notify": true
+    },
+    {
+      "title": "Madeira Nightly 0.2.209",
+      "identifier": "nightly-0.2.209",
+      "caption": "New: simpler game page, Game Jolt, graphics presets, new game settings and many fixes. Most is not tested on a device yet: please send a log with Get Help if something breaks.",
+      "date": "2026-12-14",
+      "tintColor": "#E8772E",
+      "imageURL": "https://raw.githubusercontent.com/domainus/Madeira/main/news/news-card.png",
+      "url": "https://github.com/camhoc/Madeira/releases/tag/0.2.209-og",
+      "appID": "com.willfaust.madeora",
+      "notify": true
+    },
+    {
+      "title": "Madeira Nightly 0.2.181",
+      "identifier": "nightly-0.2.181",
+      "caption": "New: Select mode in the Library, better Storage screen, Steam Big Picture (off by default), Steam layout import, Get Help improvements, new game settings and many stability fixes. Most is not yet tested with games on a device: please send a log with Get Help if something breaks.",
+      "date": "2026-11-29",
+      "tintColor": "#E8772E",
+      "imageURL": "https://raw.githubusercontent.com/domainus/Madeira/main/news/news-card.png",
+      "url": "https://github.com/camhoc/Madeira/releases/tag/0.2.181-og",
+      "appID": "com.willfaust.madeora",
+      "notify": true
+    },
+    {
+      "title": "Madeira Nightly 0.2.180",
+      "identifier": "nightly-0.2.180",
+      "caption": "New: Storage screen, Steam download server choice, version check, store sheet and Remove from Library fixes, controller fixes. Attempts for Baldur's Gate 3, Grounded, Stray, Requiem, Fallout 4, RimWorld and Madeira Dock. Not yet device-tested: please send a log with Get Help if something breaks.",
+      "date": "2026-11-26",
+      "tintColor": "#E8772E",
+      "imageURL": "https://raw.githubusercontent.com/domainus/Madeira/main/news/news-card.png",
+      "url": "https://github.com/camhoc/Madeira/releases/tag/0.2.180-og",
+      "appID": "com.willfaust.madeora",
+      "notify": true
+    },
+    {
+      "title": "Madeira Nightly 0.2.101",
+      "identifier": "nightly-0.2.101",
+      "caption": "New: touch stick zones can move the mouse and hold an extra action, latching buttons, button opacity and colour, more gyro buttons. Fixes for taps, controller start-up, Left 4 Dead 2 Workshop add-ons, Madeira Dock launch options and the Visual C++ installer in some Unreal games. Not yet device-tested: please send a log with Get Help if something breaks.",
+      "date": "2026-11-24",
+      "tintColor": "#E8772E",
+      "imageURL": "https://raw.githubusercontent.com/domainus/Madeira/main/news/news-card.png",
+      "url": "https://github.com/camhoc/Madeira/releases/tag/0.2.101-og",
+      "appID": "com.willfaust.madeora",
+      "notify": true
+    },
+    {
+      "title": "Madeira Nightly 0.2.100",
+      "identifier": "nightly-0.2.100",
+      "caption": "New: more of Apple's standard look, no double highlight with controllers on iPad, faster DX12 starts (KosmicKrisp shader cache), Steam launch arguments, finger camera follows sensitivity in Relative mode, better tap-to-click. Raft reaches its menu, L4D2 start fix, Batman reaches the title screen. Known: BG3 and BO3 still close early. Please send a log with Get Help if something breaks.",
+      "date": "2026-11-24",
+      "tintColor": "#E8772E",
+      "imageURL": "https://raw.githubusercontent.com/domainus/Madeira/main/news/news-card.png",
+      "url": "https://github.com/camhoc/Madeira/releases/tag/0.2.100-og",
+      "appID": "com.willfaust.madeora",
+      "notify": true
+    }
+  ]
+}
