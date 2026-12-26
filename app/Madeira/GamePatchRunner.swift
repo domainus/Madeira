@@ -2,9 +2,9 @@
 // Copyright 2026 Madeira contributors
 // Madeira Converter Exception: see LICENSE-EXCEPTION.md
 //
-// Run a Windows patch installer (.exe, .msi, or .zip containing a patch .exe)—such
-// as Kagura Games / 18+ uncensor patches—inside the same Wine prefix (drive_c) and
-// install folder as an existing game, without altering the game's library entry.
+// Run a Windows patch installer (.exe, .msi, or .zip/.7z containing a patch installer)
+// inside the same Wine prefix (drive_c) and install folder as an existing game,
+// without altering the game's library entry.
 
 import Foundation
 
@@ -153,6 +153,27 @@ enum GamePatchCore {
         }
     }
 
+    /// Copies a source file to `destination`, using `NSFileCoordinator` so iCloud Drive
+    /// and Files-provider items are materialized before reading.
+    static func coordinatedCopy(from sourceURL: URL, to destination: URL) throws {
+        var coordError: NSError?
+        var copyError: Error?
+        let coordinator = NSFileCoordinator(filePresenter: nil)
+        coordinator.coordinate(readingItemAt: sourceURL, options: [], error: &coordError) { readableURL in
+            do {
+                let fm = FileManager.default
+                if fm.fileExists(atPath: destination.path) {
+                    try fm.removeItem(at: destination)
+                }
+                try fm.copyItem(at: readableURL, to: destination)
+            } catch {
+                copyError = error
+            }
+        }
+        if let copyError { throw copyError }
+        if let coordError { throw coordError }
+    }
+
     /// Stages a standalone `.exe` or `.msi` patch file inside `drive_c/MadeiraPatches/<gameKey>/`.
     static func stageDirectFile(
         from sourceURL: URL,
@@ -177,8 +198,9 @@ enum GamePatchCore {
         let fileName = safeFileName(sourceURL.lastPathComponent)
         let stagedFile = stagingDir.appendingPathComponent(fileName)
         do {
-            try fm.copyItem(at: sourceURL, to: stagedFile)
+            try coordinatedCopy(from: sourceURL, to: stagedFile)
         } catch {
+            try? fm.removeItem(at: stagingDir)
             throw GamePatchError.copyFailed(error.localizedDescription)
         }
 
@@ -222,17 +244,23 @@ import UniformTypeIdentifiers
         activePatches[entry.id] != nil
     }
 
-    static func stage(from pickedURL: URL, for entry: LibraryEntry) throws -> StagedGamePatch {
+    /// Stages a picked patch file (`.exe`, `.msi`, `.zip`, or `.7z`) off the main thread.
+    nonisolated static func stageFile(
+        from pickedURL: URL,
+        entryID: UUID,
+        relativePath: String,
+        isSteamApp: Bool,
+        drive: URL
+    ) throws -> StagedGamePatch {
         let access = pickedURL.startAccessingSecurityScopedResource()
         defer { if access { pickedURL.stopAccessingSecurityScopedResource() } }
 
-        let drive = LibraryModel.drive
         let relFolder = GamePatchCore.gameInstallRelativeFolder(
-            relativePath: entry.relativePath,
-            isSteamApp: entry.steamAppID != nil
+            relativePath: relativePath,
+            isSteamApp: isSteamApp
         )
         let targetWin = GamePatchCore.windowsFolderPath(relativeFolder: relFolder)
-        let key = entry.id.uuidString
+        let key = entryID.uuidString
         let ext = pickedURL.pathExtension.lowercased()
 
         if ext == "zip" || ext == "7z" {
@@ -245,7 +273,12 @@ import UniformTypeIdentifiers
             try fm.createDirectory(at: stagingDir, withIntermediateDirectories: true)
 
             let tempArchive = stagingDir.appendingPathComponent(GamePatchCore.safeFileName(pickedURL.lastPathComponent))
-            try fm.copyItem(at: pickedURL, to: tempArchive)
+            do {
+                try GamePatchCore.coordinatedCopy(from: pickedURL, to: tempArchive)
+            } catch {
+                try? fm.removeItem(at: stagingDir)
+                throw GamePatchError.copyFailed(error.localizedDescription)
+            }
             let unpackDir = stagingDir.appendingPathComponent("unpacked", isDirectory: true)
             guard (try ItchArchive.unpackAny(tempArchive, to: unpackDir, preferShiftJIS: true)) != nil else {
                 try? fm.removeItem(at: stagingDir)
@@ -257,8 +290,8 @@ import UniformTypeIdentifiers
                 throw GamePatchError.noExecutableInArchive
             }
             let kind = GamePatchCore.detectKind(at: found)
-            let drivePrefix = drive.standardizedFileURL.path + "/"
-            let foundPath = found.standardizedFileURL.path
+            let drivePrefix = drive.resolvingSymlinksInPath().standardizedFileURL.path + "/"
+            let foundPath = found.resolvingSymlinksInPath().standardizedFileURL.path
             guard foundPath.hasPrefix(drivePrefix) else {
                 try? fm.removeItem(at: stagingDir)
                 throw GamePatchError.copyFailed("Staged installer left drive_c.")
@@ -294,16 +327,40 @@ import UniformTypeIdentifiers
         )
     }
 
+    static func stage(from pickedURL: URL, for entry: LibraryEntry) async throws -> StagedGamePatch {
+        let drive = LibraryModel.drive
+        let entryID = entry.id
+        let relPath = entry.relativePath
+        let isSteam = entry.steamAppID != nil
+        return try await Task.detached(priority: .userInitiated) {
+            try stageFile(
+                from: pickedURL,
+                entryID: entryID,
+                relativePath: relPath,
+                isSteamApp: isSteam,
+                drive: drive
+            )
+        }.value
+    }
+
     /// Builds an ephemeral Wine-desktop launch profile inheriting the game's prefix settings.
     static func makeLaunchEntry(for base: LibraryEntry, staged: StagedGamePatch, arguments: String) -> LibraryEntry {
         var patch = LibraryEntry(
             title: "Patch: \(base.title)",
             relativePath: staged.launchRelativePath,
-            bits: 0
+            bits: base.bits
         )
         patch.launchMode = "desktop"
         patch.startServices = true
-        patch.workingDirectory = staged.targetWindowsFolder
+        // Only assign workingDirectory when it resolves to an existing drive_c directory,
+        // so LibraryEntry.validate() never rejects games on external drives.
+        var isDir: ObjCBool = false
+        if !staged.targetWindowsFolder.contains("\""),
+           let hostURL = LibraryEntry.hostURL(ofWindowsPath: staged.targetWindowsFolder),
+           FileManager.default.fileExists(atPath: hostURL.path, isDirectory: &isDir),
+           isDir.boolValue {
+            patch.workingDirectory = staged.targetWindowsFolder
+        }
         patch.arguments = arguments.trimmingCharacters(in: .whitespacesAndNewlines)
         patch.resolution = base.resolution
         patch.config = base.config
@@ -336,169 +393,231 @@ import UniformTypeIdentifiers
     }
 }
 
-/// Game details section: pick and run a Windows patch installer (.exe / .msi / .zip)
-/// in the same Wine prefix and folder as the selected game.
+/// Game details section: opens the dedicated patch runner sheet to pick and run
+/// a Windows patch installer (.exe / .msi / .zip) in the game's Wine prefix.
 struct GamePatchSection: View {
     let entry: LibraryEntry
-    let runPatch: (LibraryEntry) -> Void
-
-    @State private var picking = false
-    @State private var staged: StagedGamePatch?
-    @State private var error: String?
-
-    private static var allowedPatchTypes: [UTType] {
-        var types: [UTType] = [.exe, .zip, .data]
-        if let msi = UTType(filenameExtension: "msi") { types.append(msi) }
-        if let sevenZip = UTType(filenameExtension: "7z") { types.append(sevenZip) }
-        return types
-    }
+    let openPatch: () -> Void
 
     var body: some View {
         if entry.desktop != true {
             Section {
                 Button {
-                    error = nil
-                    picking = true
+                    openPatch()
                 } label: {
                     Label("Run patch installer (.exe)", systemImage: "wrench.and.screwdriver")
                 }
-                .padRow("game-patch-run") { error = nil; picking = true }
-                if let error {
-                    Text(error).font(.footnote).foregroundStyle(.red)
-                }
+                .padRow("game-patch-run") { openPatch() }
             } header: {
                 Text("Game patches")
             } footer: {
-                Text("Run a Windows patch installer (.exe, .msi, or .zip) such as a Kagura Games or 18+ patch in this game's Wine prefix and folder. Your game's Play target stays intact.")
-            }
-            .fileImporter(
-                isPresented: $picking,
-                allowedContentTypes: Self.allowedPatchTypes
-            ) { result in
-                do {
-                    let url = try result.get()
-                    staged = try GamePatchRunner.stage(from: url, for: entry)
-                } catch {
-                    if (error as NSError).code != NSUserCancelledError {
-                        self.error = error.localizedDescription
-                    }
-                }
-            }
-            .sheet(item: Binding(
-                get: { staged.map(IdentifiablePatch.init) },
-                set: { newValue in
-                    if newValue == nil, let abandoned = staged {
-                        try? FileManager.default.removeItem(at: abandoned.stagingDir)
-                        staged = nil
-                    }
-                }
-            )) { wrapper in
-                GamePatchSheet(entry: entry, staged: wrapper.patch) { launchEntry in
-                    staged = nil
-                    runPatch(launchEntry)
-                } onCancel: {
-                    try? FileManager.default.removeItem(at: wrapper.patch.stagingDir)
-                    staged = nil
-                }
-                .padSheet()
+                Text("Run a Windows patch installer (.exe, .msi, or .zip) in this game's Wine prefix and folder. Your game's Play target stays intact.")
             }
         }
     }
 }
 
-private struct IdentifiablePatch: Identifiable {
-    let patch: StagedGamePatch
-    var id: String { patch.launchRelativePath }
-}
-
-private struct GamePatchSheet: View {
+/// Dedicated sheet presented from `LibraryDetail` so `.fileImporter` never conflicts
+/// with ancestor file importers or collides with sheet presentation transitions.
+struct GamePatchSheet: View {
     let entry: LibraryEntry
-    let staged: StagedGamePatch
     let onRun: (LibraryEntry) -> Void
-    let onCancel: () -> Void
 
-    @State private var arguments: String
+    @Environment(\.dismiss) private var dismiss
+    @State private var picking = false
+    @State private var preparing = false
+    @State private var staged: StagedGamePatch?
+    @State private var arguments = ""
+    @State private var error: String?
     @State private var copied = false
+    @State private var didAutoPick = false
+    @State private var didLaunch = false
 
-    init(entry: LibraryEntry, staged: StagedGamePatch, onRun: @escaping (LibraryEntry) -> Void, onCancel: @escaping () -> Void) {
-        self.entry = entry
-        self.staged = staged
-        self.onRun = onRun
-        self.onCancel = onCancel
-        self._arguments = State(initialValue: staged.suggestedArguments)
+    private var targetWindowsFolder: String {
+        staged?.targetWindowsFolder ?? GamePatchCore.windowsFolderPath(
+            relativeFolder: GamePatchCore.gameInstallRelativeFolder(
+                relativePath: entry.relativePath,
+                isSteamApp: entry.steamAppID != nil
+            )
+        )
     }
 
     var body: some View {
         NavigationStack {
             Form {
-                Section("Patch installer") {
-                    LabeledContent("File", value: staged.displayName)
-                    LabeledContent("Type", value: staged.kind.displayName)
-                }
-
-                Section {
-                    Button {
-                        UIPasteboard.general.string = staged.targetWindowsFolder
-                        copied = true
-                    } label: {
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack {
-                                Text("Game install folder")
-                                Spacer()
-                                Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .accessibilityHidden(true)
-                            }
-                            Text(staged.targetWindowsFolder)
-                                .font(.caption.monospaced())
+                if preparing {
+                    Section {
+                        HStack(spacing: 12) {
+                            ProgressView()
+                            Text("Preparing patch installer…")
                                 .foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .padding(.vertical, 6)
+                    }
+                } else if let staged {
+                    Section("Patch installer") {
+                        LabeledContent("File", value: staged.displayName)
+                        LabeledContent("Type", value: staged.kind.displayName)
+                        Button {
+                            error = nil
+                            picking = true
+                        } label: {
+                            Label("Choose a different file", systemImage: "folder")
                         }
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Copy game install folder")
-                    .accessibilityValue(staged.targetWindowsFolder)
-                } header: {
-                    Text("Target folder")
-                } footer: {
-                    Text("Madeira copies this folder path to your clipboard before launching so you can paste it if the installer asks where the game is installed.")
-                }
 
-                Section {
-                    TextField("Optional installer arguments", text: $arguments)
-                        .font(.caption.monospaced())
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                } header: {
-                    Text("Arguments")
-                } footer: {
-                    Text(staged.kind == .innoSetup
-                         ? "Inno Setup detected: /DIR is pre-filled with this game's folder."
-                         : "Leave blank for the standard interactive installer wizard.")
-                }
+                    targetFolderSection
 
-                Section {
-                    Button {
-                        UIPasteboard.general.string = staged.targetWindowsFolder
-                        let launchEntry = GamePatchRunner.makeLaunchEntry(for: entry, staged: staged, arguments: arguments)
-                        onRun(launchEntry)
-                    } label: {
-                        Label("Run patch installer", systemImage: "play.fill")
-                            .frame(maxWidth: .infinity)
+                    Section {
+                        TextField("Optional installer arguments", text: $arguments)
+                            .font(.caption.monospaced())
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                    } header: {
+                        Text("Arguments")
+                    } footer: {
+                        Text(staged.kind == .innoSetup
+                             ? "Inno Setup detected: /DIR is pre-filled with this game's folder."
+                             : "Leave blank for the standard interactive installer wizard.")
                     }
-                    .buttonStyle(.borderedProminent)
-                } footer: {
-                    Text("Runs inside the Wine desktop using this game's prefix and configuration. Close or leave the session once the patch finishes installing.")
+
+                    Section {
+                        Button {
+                            UIPasteboard.general.string = staged.targetWindowsFolder
+                            let launchEntry = GamePatchRunner.makeLaunchEntry(for: entry, staged: staged, arguments: arguments)
+                            didLaunch = true
+                            dismiss()
+                            onRun(launchEntry)
+                        } label: {
+                            Label("Run patch installer", systemImage: "play.fill")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.borderedProminent)
+                    } footer: {
+                        Text("Runs inside the Wine desktop using this game's prefix and configuration. Close or leave the session once the patch finishes installing.")
+                    }
+                } else {
+                    Section {
+                        Button {
+                            error = nil
+                            picking = true
+                        } label: {
+                            Label("Choose patch file (.exe, .msi, .zip)", systemImage: "doc.badge.plus")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.borderedProminent)
+                    } footer: {
+                        Text("Pick a Windows patch installer (.exe, .msi, .zip, or .7z) from Files. Madeira stages it inside drive_c and launches it in this game's Wine prefix without changing the game's Play target.")
+                    }
+
+                    targetFolderSection
+                }
+
+                if let error {
+                    Section {
+                        Text(error)
+                            .font(.footnote)
+                            .foregroundStyle(.red)
+                    }
                 }
             }
             .navigationTitle("Run Patch")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { onCancel() }
+                    Button("Cancel") {
+                        cleanupAbandonedStaging()
+                        dismiss()
+                    }
                 }
             }
+            .fileImporter(
+                isPresented: $picking,
+                allowedContentTypes: [.item]
+            ) { result in
+                handlePicked(result)
+            }
+            .task {
+                guard !didAutoPick, staged == nil, !preparing else { return }
+                didAutoPick = true
+                // Wait for the sheet presentation animation to settle before opening Files.
+                try? await Task.sleep(nanoseconds: 250_000_000)
+                if staged == nil, !preparing, !didLaunch {
+                    picking = true
+                }
+            }
+            .onDisappear {
+                if !didLaunch {
+                    cleanupAbandonedStaging()
+                }
+            }
+        }
+    }
+
+    private var targetFolderSection: some View {
+        Section {
+            Button {
+                UIPasteboard.general.string = targetWindowsFolder
+                copied = true
+            } label: {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text("Game install folder")
+                        Spacer()
+                        Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .accessibilityHidden(true)
+                    }
+                    Text(targetWindowsFolder)
+                        .font(.caption.monospaced())
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Copy game install folder")
+            .accessibilityValue(targetWindowsFolder)
+        } header: {
+            Text("Target folder")
+        } footer: {
+            Text("Madeira copies this folder path to your clipboard before launching so you can paste it if the installer asks where the game is installed.")
+        }
+    }
+
+    private func handlePicked(_ result: Result<URL, Error>) {
+        let url: URL
+        do {
+            url = try result.get()
+        } catch {
+            if (error as NSError).code != NSUserCancelledError {
+                self.error = error.localizedDescription
+            }
+            return
+        }
+
+        cleanupAbandonedStaging()
+        error = nil
+        preparing = true
+        Task {
+            do {
+                let prepared = try await GamePatchRunner.stage(from: url, for: entry)
+                staged = prepared
+                arguments = prepared.suggestedArguments
+                preparing = false
+            } catch {
+                preparing = false
+                self.error = error.localizedDescription
+            }
+        }
+    }
+
+    private func cleanupAbandonedStaging() {
+        guard let abandoned = staged else { return }
+        staged = nil
+        let dir = abandoned.stagingDir
+        Task.detached(priority: .utility) {
+            try? FileManager.default.removeItem(at: dir)
         }
     }
 }

@@ -33,10 +33,12 @@ content = (APP / 'ContentView.swift').read_text()
 
 require('SPDX-License-Identifier: GPL-3.0-or-later' in src, 'GamePatchRunner.swift: licence header')
 require('GamePatchRunner.swift in Sources' in pbx, 'GamePatchRunner.swift: in Xcode project sources')
-require('GamePatchSection(entry: entry)' in library, 'Game details wires GamePatchSection')
+require('GamePatchSection(entry: entry)' in library and 'GamePatchSheet(entry: entry)' in library, 'Game details wires GamePatchSection and GamePatchSheet')
 require('GamePatchRunner.sessionFinished(entryID:' in library, 'Session finish cleans up staged patch files')
 require('GamePatchRunner.isPatchEntry(entry)' in content, 'ContentView recognizes ephemeral patch sessions')
 require('library.begin(entry, remember: !isPatch)' in content, 'Patch sessions do not add bogus library entries')
+require('kagura' not in src.lower() and '18+' not in src, 'GamePatchRunner description stays generic without publisher or age-rating mentions')
+require('allowedContentTypes: [.item]' in src and 'NSFileCoordinator' in src, 'GamePatchSheet accepts .item and uses NSFileCoordinator for Files/iCloud items')
 
 # Extract the Foundation-only core before `#if canImport(SwiftUI)`
 core_src = src.split('#if canImport(SwiftUI)')[0]
@@ -59,12 +61,12 @@ func require(_ cond: Bool, _ msg: String) {
 
         // 1. Install folder resolution: Steam vs non-Steam
         let steamFolder = GamePatchCore.gameInstallRelativeFolder(
-            relativePath: "Program Files (x86)/Steam/steamapps/common/KaguraGame",
+            relativePath: "Program Files (x86)/Steam/steamapps/common/SampleGame",
             isSteamApp: true
         )
-        require(steamFolder == "Program Files (x86)/Steam/steamapps/common/KaguraGame",
+        require(steamFolder == "Program Files (x86)/Steam/steamapps/common/SampleGame",
                 "Steam entry keeps install folder verbatim")
-        require(GamePatchCore.windowsFolderPath(relativeFolder: steamFolder) == "C:\\Program Files (x86)\\Steam\\steamapps\\common\\KaguraGame",
+        require(GamePatchCore.windowsFolderPath(relativeFolder: steamFolder) == "C:\\Program Files (x86)\\Steam\\steamapps\\common\\SampleGame",
                 "Steam folder formats to Windows C:\\ path")
 
         let dlsiteFolder = GamePatchCore.gameInstallRelativeFolder(
@@ -73,19 +75,19 @@ func require(_ cond: Bool, _ msg: String) {
         )
         require(dlsiteFolder == "DLsite/RJ01554607", "Non-Steam entry uses executable parent folder")
 
-        // 2. Inno Setup detection + /DIR pre-fill (Kagura Games standard)
-        let innoExe = root.appendingPathComponent("KaguraGame_Patch.exe")
+        // 2. Inno Setup detection + /DIR pre-fill
+        let innoExe = root.appendingPathComponent("SampleGame_Patch.exe")
         try Data("MZ...Inno Setup Setup Data (6.2.0)...".utf8).write(to: innoExe)
         let stagedInno = try GamePatchCore.stageDirectFile(
             from: innoExe,
             gameKey: "game-1",
-            targetWindowsFolder: "C:\\Program Files (x86)\\Steam\\steamapps\\common\\KaguraGame",
+            targetWindowsFolder: "C:\\Program Files (x86)\\Steam\\steamapps\\common\\SampleGame",
             driveC: driveC
         )
         require(stagedInno.kind == .innoSetup, "Inno Setup patch detected")
-        require(stagedInno.suggestedArguments == "/DIR=\"C:\\Program Files (x86)\\Steam\\steamapps\\common\\KaguraGame\"",
+        require(stagedInno.suggestedArguments == "/DIR=\"C:\\Program Files (x86)\\Steam\\steamapps\\common\\SampleGame\"",
                 "Inno Setup pre-fills /DIR with exact target game folder")
-        require(stagedInno.launchRelativePath == "MadeiraPatches/game-1/KaguraGame_Patch.exe",
+        require(stagedInno.launchRelativePath == "MadeiraPatches/game-1/SampleGame_Patch.exe",
                 "Inno patch staged under drive_c/MadeiraPatches")
         require(fm.fileExists(atPath: driveC.appendingPathComponent(stagedInno.launchRelativePath).path),
                 "Staged Inno patch exists on disk")
@@ -124,8 +126,8 @@ func require(_ cond: Bool, _ msg: String) {
         try fm.createDirectory(at: unpacked, withIntermediateDirectories: true)
         try Data("x".utf8).write(to: unpacked.appendingPathComponent("unins000.exe"))
         try Data("x".utf8).write(to: unpacked.appendingPathComponent("vcredist_x64.exe"))
-        try Data("x".utf8).write(to: unpacked.appendingPathComponent("Kagura_Patch.exe"))
-        require(GamePatchCore.findInstaller(in: unpacked)?.lastPathComponent == "Kagura_Patch.exe",
+        try Data("x".utf8).write(to: unpacked.appendingPathComponent("Game_Patch.exe"))
+        require(GamePatchCore.findInstaller(in: unpacked)?.lastPathComponent == "Game_Patch.exe",
                 "findInstaller picks patch .exe and skips uninstaller/vcredist")
 
         if failures > 0 { print("FAILURES: \(failures)"); exit(1) }
