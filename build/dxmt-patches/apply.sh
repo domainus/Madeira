@@ -26,8 +26,28 @@ if [ "${1:-}" = --revert ]; then
     done
     exit 0
 fi
+# Which patches the tree already has. A later patch may rewrite lines an earlier
+# one added, so take them off from the last to the first, on a copy of the files.
+copy="$(mktemp -d)"
+trap 'rm -r -- "$copy"' EXIT
 for p in "${patches[@]}"; do
-    if git -C "$S" apply --reverse --check "$p" 2>/dev/null; then
+    git apply --numstat "$p" | cut -f3 | while read -r f; do
+        if [ -f "$S/$f" ]; then
+            mkdir -p "$copy/$(dirname "$f")"
+            cp "$S/$f" "$copy/$f"
+        fi
+    done
+done
+applied=" "
+for ((i = ${#patches[@]} - 1; i >= 0; i--)); do
+    if git -C "$copy" apply --reverse --check "${patches[$i]}" 2>/dev/null; then
+        git -C "$copy" apply --reverse "${patches[$i]}"
+        applied="$applied$i "
+    fi
+done
+for ((i = 0; i < ${#patches[@]}; i++)); do
+    p="${patches[$i]}"
+    if [[ "$applied" == *" $i "* ]]; then
         echo "dxmt-patches: $(basename "$p") already applied"
     elif git -C "$S" apply --check "$p" 2>/dev/null; then
         git -C "$S" apply "$p"
