@@ -1725,6 +1725,7 @@ final class LibraryModel: ObservableObject {
     /// Close Madeira is offered if the session is still up `forceCloseAfter` seconds later.
     @Published var dockGameEnded = false
     private var dockGameEndedAt: Date?
+    private var patchQuitRequested = false
     /// [dock-game-alive-grace] The game window's present count and when it last moved.
     private var dockShownFrames: UInt64 = 0
     private var dockShownMovedAt = Date()
@@ -1864,7 +1865,11 @@ final class LibraryModel: ObservableObject {
             do {
                 let doc = try JSONDecoder().decode(Document.self, from: Data(contentsOf: file))
                 guard doc.version == 1 else { throw LibraryError.message("This library uses a newer format.") }
-                entries = doc.entries
+                let cleaned = doc.entries.filter { !GamePatchCore.isPatchRelativePath($0.relativePath) }
+                entries = cleaned
+                if cleaned.count != doc.entries.count {
+                    persist(cleaned)
+                }
             } catch {
                 readOnly = true
                 self.error = "Library could not be opened. The original file was preserved. " + error.localizedDescription
@@ -1941,6 +1946,7 @@ final class LibraryModel: ObservableObject {
     }
 
     func save(_ entry: LibraryEntry, metadata: Bool = false) {
+        guard !GamePatchRunner.isPatchEntry(entry) else { return }
         guard !readOnly else { error = "The library file could not be read. Preserve or repair it before making changes."; return }
         var next = entries
         var entry = entry
@@ -2839,6 +2845,7 @@ final class LibraryModel: ObservableObject {
         LogTrail.began(entry, dock: dock != nil)
         JITPoolMeter.reset(); smallPoolNoted = false; noInputHinted = false; poolAutoChecked = false; poolAutoTitle = nil; poolRestartNote = nil; poolRestartHeadline = nil; shortMapChecked = false; poolRestartEntry = nil
         quitRequested = false
+        patchQuitRequested = false
  quitRequestedAt = nil; forceCloseOffered = false; dockGameEnded = false; dockGameEndedAt = nil; installsRestartReady = false
  dockGraceLogged = false; dockEndedWhileStarting = false; dockShownFrames = madeira_shown_frame_count(); dockShownMovedAt = .distantPast   // [dock-game-alive-grace] per session
         LibraryController.shared.configure(enabled: enabled, ownsInput: false)
@@ -3012,6 +3019,19 @@ final class LibraryModel: ObservableObject {
             sawProcess = true
             if sessionMessage == "Starting…" { sessionMessage = "" }
         } else if sawProcess && wineserver_is_running() == 0 { finish() }
+        if let entry = activeEntry, GamePatchRunner.isPatchEntry(entry),
+           !patchQuitRequested, GamePatchRunner.hasFinishedMarker(entryID: entry.id) {
+            patchQuitRequested = true
+            LogStore.shared.log("[game-patch] installer exited; closing session and returning to library")
+            sessionMessage = L("Patch finished. Returning to the library…")
+            winios_close_desktop()
+            wine_session_quit_asked()
+            let finishedID = entry.id
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+                guard let self, self.current == finishedID else { return }
+                self.quitToLibrary()
+            }
+        }
         if current != nil, !forceCloseOffered, let asked = quitRequestedAt,
            Date().timeIntervalSince(asked) > Self.forceCloseAfter {
             forceCloseOffered = true
@@ -3359,13 +3379,19 @@ final class LibraryModel: ObservableObject {
         let finishedEntry = activeEntry
         current = nil; activeEntry = nil; menu = false; sessionMessage = ""
         if let finishedEntry {
+            let entryID = finishedEntry.id
+            let isPatch = GamePatchRunner.isPatchEntry(finishedEntry)
+            if isPatch, entries.contains(where: { $0.id == entryID }) {
+                remove(entryID)
+            }
             Task { @MainActor in
-                let wasPatch = GamePatchRunner.sessionFinished(entryID: finishedEntry.id)
+                let wasPatch = GamePatchRunner.sessionFinished(entryID: entryID) || isPatch
                 if !wasPatch {
                     IrohSync.shared.sessionEnded(for: finishedEntry)
                 }
             }
         }
+        patchQuitRequested = false
         quitRequestedAt = nil; forceCloseOffered = false; dockGameEnded = false; dockGameEndedAt = nil
         dockGraceLogged = false; dockEndedWhileStarting = false; dockShownFrames = madeira_shown_frame_count(); dockShownMovedAt = .distantPast   // [dock-game-alive-grace] per session
         displayMode = .fit

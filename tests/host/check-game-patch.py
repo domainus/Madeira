@@ -35,6 +35,9 @@ require('SPDX-License-Identifier: GPL-3.0-or-later' in src, 'GamePatchRunner.swi
 require('GamePatchRunner.swift in Sources' in pbx, 'GamePatchRunner.swift: in Xcode project sources')
 require('GamePatchSection(entry: entry)' in library and 'GamePatchSheet(entry: entry, initialFile:' in library, 'Game details wires GamePatchSection and GamePatchSheet')
 require('GamePatchRunner.sessionFinished(entryID:' in library, 'Session finish cleans up staged patch files')
+require('guard !GamePatchRunner.isPatchEntry(entry) else { return }' in library, 'LibraryModel.save rejects ephemeral patch entries')
+require('!GamePatchCore.isPatchRelativePath($0.relativePath)' in library, 'LibraryModel.init purges stale patch entries from library')
+require('GamePatchRunner.hasFinishedMarker(entryID: entry.id)' in library, 'LibraryModel.poll auto-quits session when patch finishes')
 require('GamePatchRunner.isPatchEntry(entry)' in content, 'ContentView recognizes ephemeral patch sessions')
 require('library.begin(entry, remember: !isPatch)' in content, 'Patch sessions do not add bogus library entries')
 require('kagura' not in src.lower() and '18+' not in src, 'GamePatchRunner description stays generic without publisher or age-rating mentions')
@@ -87,10 +90,34 @@ func require(_ cond: Bool, _ msg: String) {
         require(stagedInno.kind == .innoSetup, "Inno Setup patch detected")
         require(stagedInno.suggestedArguments == "/DIR=\"C:\\Program Files (x86)\\Steam\\steamapps\\common\\SampleGame\"",
                 "Inno Setup pre-fills /DIR with exact target game folder")
-        require(stagedInno.launchRelativePath == "MadeiraPatches/game-1/SampleGame_Patch.exe",
+        require(stagedInno.installerRelativePath == "MadeiraPatches/game-1/SampleGame_Patch.exe",
                 "Inno patch staged under drive_c/MadeiraPatches")
-        require(fm.fileExists(atPath: driveC.appendingPathComponent(stagedInno.launchRelativePath).path),
+        require(stagedInno.launchRelativePath == "MadeiraPatches/game-1/run-patch.bat",
+                "Inno patch launches via run-patch.bat wrapper")
+        require(fm.fileExists(atPath: driveC.appendingPathComponent(stagedInno.installerRelativePath).path),
                 "Staged Inno patch exists on disk")
+        let innoBat = try String(contentsOf: driveC.appendingPathComponent(stagedInno.launchRelativePath), encoding: .utf8)
+        require(innoBat.contains("start \"\" /wait \"C:\\MadeiraPatches\\game-1\\SampleGame_Patch.exe\" /DIR=\"C:\\Program Files (x86)\\Steam\\steamapps\\common\\SampleGame\""),
+                "Wrapper batch waits synchronously for installer with /DIR")
+        require(innoBat.contains("echo done>\"C:\\MadeiraPatches\\game-1\\.patch-done\""),
+                "Wrapper batch writes .patch-done sentinel on exit")
+        require(GamePatchCore.isPatchRelativePath(stagedInno.launchRelativePath)
+                && !GamePatchCore.isPatchRelativePath("Games/Sample/game.exe"),
+                "isPatchRelativePath distinguishes patch wrappers from normal games")
+
+        // 2b. Non-ASCII filename normalized to ASCII-safe staged filename while preserving displayName
+        let jpExe = root.appendingPathComponent("パッチ100%.exe")
+        try Data("MZ".utf8).write(to: jpExe)
+        let stagedJP = try GamePatchCore.stageDirectFile(
+            from: jpExe,
+            gameKey: "game-jp",
+            targetWindowsFolder: "C:\\Games\\100% Juice",
+            driveC: driveC
+        )
+        require(stagedJP.displayName == "パッチ100%.exe", "Original Unicode displayName preserved")
+        require(stagedJP.installerRelativePath.allSatisfy(\.isASCII), "Staged filename is ASCII-safe for cmd.exe")
+        let jpBat = try String(contentsOf: driveC.appendingPathComponent(stagedJP.launchRelativePath), encoding: .utf8)
+        require(jpBat.contains("C:\\Games\\100%% Juice"), "Percent signs escaped in batch script")
 
         // 3. NSIS detection
         let nsisExe = root.appendingPathComponent("PatchNSIS.exe")
@@ -109,8 +136,9 @@ func require(_ cond: Bool, _ msg: String) {
         require(stagedMsi.kind == .msi && stagedMsi.launchRelativePath.hasSuffix("run-patch.bat"),
                 "MSI patch wrapped in msiexec .bat")
         let batContent = try String(contentsOf: driveC.appendingPathComponent(stagedMsi.launchRelativePath), encoding: .utf8)
-        require(batContent.contains("msiexec /i \"C:\\MadeiraPatches\\game-2\\Update.msi\""),
-                "MSI batch invokes msiexec with staged C:\\ path")
+        require(batContent.contains("start \"\" /wait msiexec /i \"C:\\MadeiraPatches\\game-2\\Update.msi\""),
+                "MSI batch waits synchronously for msiexec with staged C:\\ path")
+        require(batContent.contains(".patch-done"), "MSI batch writes .patch-done sentinel")
 
         // 5. Rejects unsupported file extensions
         let bad = root.appendingPathComponent("readme.txt")

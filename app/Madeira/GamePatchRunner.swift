@@ -29,7 +29,9 @@ enum PatchInstallerKind: String, Equatable, Sendable {
 
 struct StagedGamePatch: Equatable, Sendable {
     var displayName: String
-    /// Relative to `drive_c` (e.g. "MadeiraPatches/<id>/Patch.exe" or ".../run-patch.bat" for .msi).
+    /// Relative to `drive_c` pointing to the staged `.exe` or `.msi` installer file.
+    var installerRelativePath: String
+    /// Relative to `drive_c` pointing to the wrapper `.bat` script launched by Madeira.
     var launchRelativePath: String
     /// Full staging directory inside `drive_c/MadeiraPatches/<id>` (removed after session ends).
     var stagingDir: URL
@@ -59,6 +61,17 @@ enum GamePatchError: LocalizedError {
 /// Foundation-only patch detection, path mapping, and staging rules (tested on host).
 enum GamePatchCore {
     static let stagingRoot = "MadeiraPatches"
+    static let wrapperName = "run-patch.bat"
+    static let doneMarkerName = ".patch-done"
+
+    static func isPatchRelativePath(_ relativePath: String) -> Bool {
+        let normalized = relativePath
+            .replacingOccurrences(of: "\\", with: "/")
+            .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            .lowercased()
+        let prefix = stagingRoot.lowercased() + "/"
+        return normalized.hasPrefix(prefix)
+    }
 
     static func safeFolderName(_ raw: String) -> String {
         let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_"))
@@ -67,11 +80,23 @@ enum GamePatchCore {
         return collapsed.isEmpty ? "game" : String(collapsed.prefix(48))
     }
 
+    /// Produces an ASCII-safe filename for staging so `cmd.exe` batch scripts never choke
+    /// on non-ASCII characters (the original Unicode name stays in `displayName`).
     static func safeFileName(_ raw: String) -> String {
         let base = (raw as NSString).lastPathComponent
-        let cleaned = base.map { "/\\:*?\"<>|\0".contains($0) ? Character("-") : $0 }
-        let trimmed = String(cleaned).trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? "patch.exe" : trimmed
+        let ext = (base as NSString).pathExtension.lowercased()
+        let stemRaw = ext.isEmpty ? base : (base as NSString).deletingPathExtension
+        let cleanedScalars = stemRaw.unicodeScalars.map { scalar -> Character in
+            let v = scalar.value
+            let isASCIIWord = (v >= 0x30 && v <= 0x39) || (v >= 0x41 && v <= 0x5A) || (v >= 0x61 && v <= 0x7A)
+            let isSafePunct = v == 0x2D || v == 0x5F || v == 0x2E || v == 0x20
+            return (isASCIIWord || isSafePunct) ? Character(scalar) : "-"
+        }
+        let stem = String(cleanedScalars)
+            .trimmingCharacters(in: CharacterSet(charactersIn: " .-"))
+        let finalStem = stem.isEmpty ? "patch" : String(stem.prefix(80))
+        let safeExt = ext.filter { $0.isASCII && ($0.isLetter || $0.isNumber) }
+        return safeExt.isEmpty ? "\(finalStem).exe" : "\(finalStem).\(safeExt)"
     }
 
     /// Computes the game's install folder relative to `drive_c`.
@@ -123,11 +148,47 @@ enum GamePatchCore {
         }
     }
 
-    /// Generates a minimal batch wrapper for `.msi` patches so Wine runs `msiexec /i`.
-    static func msiBatchScript(msiWindowsPath: String, targetWindowsFolder: String) -> String {
-        let msi = msiWindowsPath.replacingOccurrences(of: "\"", with: "").replacingOccurrences(of: "%", with: "%%")
-        let target = targetWindowsFolder.replacingOccurrences(of: "\"", with: "").replacingOccurrences(of: "%", with: "%%")
-        return "@echo off\r\ncd /d \"\(target)\"\r\nmsiexec /i \"\(msi)\"\r\n"
+    /// Generates a wrapper batch script that runs the installer synchronously (`start "" /wait`),
+    /// then writes `.patch-done` so Madeira detects exit and closes the session automatically.
+    static func wrapperScript(
+        installerWindowsPath: String,
+        isMSI: Bool,
+        targetWindowsFolder: String,
+        doneMarkerWindowsPath: String,
+        arguments: String
+    ) -> String {
+        func cleanPath(_ s: String) -> String {
+            s.replacingOccurrences(of: "\r", with: "")
+                .replacingOccurrences(of: "\n", with: "")
+                .replacingOccurrences(of: "\"", with: "")
+                .replacingOccurrences(of: "%", with: "%%")
+        }
+        let installer = cleanPath(installerWindowsPath)
+        let target = cleanPath(targetWindowsFolder)
+        let marker = cleanPath(doneMarkerWindowsPath)
+        let args = arguments
+            .replacingOccurrences(of: "\r", with: " ")
+            .replacingOccurrences(of: "\n", with: " ")
+            .replacingOccurrences(of: "%", with: "%%")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+
+        let launchLine: String
+        if isMSI {
+            launchLine = args.isEmpty
+                ? "start \"\" /wait msiexec /i \"\(installer)\""
+                : "start \"\" /wait msiexec /i \"\(installer)\" \(args)"
+        } else {
+            launchLine = args.isEmpty
+                ? "start \"\" /wait \"\(installer)\""
+                : "start \"\" /wait \"\(installer)\" \(args)"
+        }
+
+        return [
+            "@echo off",
+            "if exist \"\(target)\" cd /d \"\(target)\"",
+            launchLine,
+            "echo done>\"\(marker)\"",
+        ].joined(separator: "\r\n") + "\r\n"
     }
 
     /// Picks the best patch installer executable inside an unpacked directory (e.g. from a patch .zip).
@@ -186,6 +247,25 @@ enum GamePatchCore {
         }
     }
 
+    /// Writes `run-patch.bat` inside `staged.stagingDir` with the user's final arguments.
+    static func writeWrapper(for staged: StagedGamePatch, arguments: String) throws {
+        let stagingRel = (staged.launchRelativePath as NSString).deletingLastPathComponent
+        let markerRel = stagingRel.isEmpty ? doneMarkerName : "\(stagingRel)/\(doneMarkerName)"
+        let script = wrapperScript(
+            installerWindowsPath: windowsFolderPath(relativeFolder: staged.installerRelativePath),
+            isMSI: staged.kind == .msi,
+            targetWindowsFolder: staged.targetWindowsFolder,
+            doneMarkerWindowsPath: windowsFolderPath(relativeFolder: markerRel),
+            arguments: arguments
+        )
+        let markerURL = staged.stagingDir.appendingPathComponent(doneMarkerName)
+        if FileManager.default.fileExists(atPath: markerURL.path) {
+            try? FileManager.default.removeItem(at: markerURL)
+        }
+        let batURL = staged.stagingDir.appendingPathComponent(wrapperName)
+        try Data(script.utf8).write(to: batURL, options: .atomic)
+    }
+
     /// Stages a standalone `.exe` or `.msi` patch file inside `drive_c/MadeiraPatches/<gameKey>/`.
     static func stageDirectFile(
         from sourceURL: URL,
@@ -208,7 +288,8 @@ enum GamePatchCore {
         }
         try fm.createDirectory(at: stagingDir, withIntermediateDirectories: true)
 
-        let fileName = safeFileName(sourceURL.lastPathComponent)
+        let displayName = sourceURL.lastPathComponent
+        let fileName = safeFileName(displayName)
         let stagedFile = stagingDir.appendingPathComponent(fileName)
         do {
             try placeFile(from: sourceURL, to: stagedFile, consumeSource: consumeSource)
@@ -218,28 +299,21 @@ enum GamePatchCore {
         }
 
         let kind = detectKind(at: stagedFile)
-        let launchRel: String
-        if kind == .msi {
-            let msiRel = "\(stagingRoot)/\(safeKey)/\(fileName)"
-            let bat = stagingDir.appendingPathComponent("run-patch.bat")
-            let script = msiBatchScript(
-                msiWindowsPath: windowsFolderPath(relativeFolder: msiRel),
-                targetWindowsFolder: targetWindowsFolder
-            )
-            try Data(script.utf8).write(to: bat, options: .atomic)
-            launchRel = "\(stagingRoot)/\(safeKey)/run-patch.bat"
-        } else {
-            launchRel = "\(stagingRoot)/\(safeKey)/\(fileName)"
-        }
+        let installerRel = "\(stagingRoot)/\(safeKey)/\(fileName)"
+        let launchRel = "\(stagingRoot)/\(safeKey)/\(wrapperName)"
+        let suggested = suggestedArguments(kind: kind, targetWindowsFolder: targetWindowsFolder)
 
-        return StagedGamePatch(
-            displayName: fileName,
+        let staged = StagedGamePatch(
+            displayName: displayName,
+            installerRelativePath: installerRel,
             launchRelativePath: launchRel,
             stagingDir: stagingDir,
             targetWindowsFolder: targetWindowsFolder,
             kind: kind,
-            suggestedArguments: suggestedArguments(kind: kind, targetWindowsFolder: targetWindowsFolder)
+            suggestedArguments: suggested
         )
+        try writeWrapper(for: staged, arguments: suggested)
+        return staged
     }
 }
 
@@ -325,12 +399,26 @@ struct PickedPatchRequest: Identifiable, Equatable {
 }
 
 /// Tracks ephemeral patch-installer sessions so they run in the game's prefix without
-/// being saved to `madeira-library.json`, and cleans up staged files on exit.
+/// being saved to `madeira-library.json`, auto-quit when the installer exits, and
+/// clean up staged files on exit.
 @MainActor enum GamePatchRunner {
-    private static var activePatches: [UUID: URL] = [:]
+    private static let lock = NSLock()
+    private nonisolated(unsafe) static var activePatches: [UUID: URL] = [:]
 
-    static func isPatchEntry(_ entry: LibraryEntry) -> Bool {
-        activePatches[entry.id] != nil
+    nonisolated static func isPatchEntry(_ entry: LibraryEntry) -> Bool {
+        lock.lock()
+        let tracked = activePatches[entry.id] != nil
+        lock.unlock()
+        return tracked || GamePatchCore.isPatchRelativePath(entry.relativePath)
+    }
+
+    nonisolated static func hasFinishedMarker(entryID: UUID) -> Bool {
+        lock.lock()
+        let dir = activePatches[entryID]
+        lock.unlock()
+        guard let dir else { return false }
+        let marker = dir.appendingPathComponent(GamePatchCore.doneMarkerName)
+        return FileManager.default.fileExists(atPath: marker.path)
     }
 
     /// Stages a picked patch file (`.exe`, `.msi`, `.zip`, or `.7z`) off the main thread.
@@ -387,26 +475,19 @@ struct PickedPatchRequest: Identifiable, Equatable {
                 throw GamePatchError.copyFailed("Staged installer left drive_c.")
             }
             let relFound = String(foundPath.dropFirst(drivePrefix.count))
-            let launchRel: String
-            if kind == .msi {
-                let bat = stagingDir.appendingPathComponent("run-patch.bat")
-                let script = GamePatchCore.msiBatchScript(
-                    msiWindowsPath: GamePatchCore.windowsFolderPath(relativeFolder: relFound),
-                    targetWindowsFolder: targetWin
-                )
-                try Data(script.utf8).write(to: bat, options: .atomic)
-                launchRel = "\(GamePatchCore.stagingRoot)/\(safeKey)/run-patch.bat"
-            } else {
-                launchRel = relFound
-            }
-            return StagedGamePatch(
+            let launchRel = "\(GamePatchCore.stagingRoot)/\(safeKey)/\(GamePatchCore.wrapperName)"
+            let suggested = GamePatchCore.suggestedArguments(kind: kind, targetWindowsFolder: targetWin)
+            let staged = StagedGamePatch(
                 displayName: found.lastPathComponent,
+                installerRelativePath: relFound,
                 launchRelativePath: launchRel,
                 stagingDir: stagingDir,
                 targetWindowsFolder: targetWin,
                 kind: kind,
-                suggestedArguments: GamePatchCore.suggestedArguments(kind: kind, targetWindowsFolder: targetWin)
+                suggestedArguments: suggested
             )
+            try GamePatchCore.writeWrapper(for: staged, arguments: suggested)
+            return staged
         }
 
         return try GamePatchCore.stageDirectFile(
@@ -436,14 +517,18 @@ struct PickedPatchRequest: Identifiable, Equatable {
     }
 
     /// Builds an ephemeral Wine-desktop launch profile inheriting the game's prefix settings.
+    /// Writes `run-patch.bat` with the final arguments so `start "" /wait` runs the installer
+    /// and writes `.patch-done` as soon as the installer exits.
     static func makeLaunchEntry(for base: LibraryEntry, staged: StagedGamePatch, arguments: String) -> LibraryEntry {
+        try? GamePatchCore.writeWrapper(for: staged, arguments: arguments)
+
         var patch = LibraryEntry(
             title: "Patch: \(base.title)",
             relativePath: staged.launchRelativePath,
             bits: base.bits
         )
         patch.launchMode = "desktop"
-        patch.startServices = true
+        patch.startServices = false
         // Only assign workingDirectory when it resolves to an existing drive_c directory,
         // so LibraryEntry.validate() never rejects games on external drives.
         var isDir: ObjCBool = false
@@ -453,7 +538,8 @@ struct PickedPatchRequest: Identifiable, Equatable {
            isDir.boolValue {
             patch.workingDirectory = staged.targetWindowsFolder
         }
-        patch.arguments = arguments.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Final arguments are embedded in run-patch.bat so cmd /c never double-quotes them.
+        patch.arguments = ""
         patch.resolution = base.resolution
         patch.config = base.config
         patch.reducedX87 = base.reducedX87
@@ -465,14 +551,19 @@ struct PickedPatchRequest: Identifiable, Equatable {
         patch.avx = base.avx
         patch.largeReservations = base.largeReservations
         patch.touchControls = false
+        lock.lock()
         activePatches[patch.id] = staged.stagingDir
-        LogStore.shared.log("[game-patch] prepared exe=\(staged.launchRelativePath) target=\(staged.targetWindowsFolder) kind=\(staged.kind.rawValue)")
+        lock.unlock()
+        LogStore.shared.log("[game-patch] prepared wrapper=\(staged.launchRelativePath) installer=\(staged.installerRelativePath) target=\(staged.targetWindowsFolder) kind=\(staged.kind.rawValue)")
         return patch
     }
 
     @discardableResult
     static func sessionFinished(entryID: UUID) -> Bool {
-        guard let dir = activePatches.removeValue(forKey: entryID) else { return false }
+        lock.lock()
+        let dir = activePatches.removeValue(forKey: entryID)
+        lock.unlock()
+        guard let dir else { return false }
         let servicesBat = LibraryModel.drive
             .appendingPathComponent("madeira-games", isDirectory: true)
             .appendingPathComponent("\(entryID.uuidString).bat")
@@ -592,7 +683,7 @@ struct GamePatchSheet: View {
                         }
                         .buttonStyle(.borderedProminent)
                     } footer: {
-                        Text("Runs inside the Wine desktop using this game's prefix and configuration. Close or leave the session once the patch finishes installing.")
+                        Text("Runs inside the Wine desktop using this game's prefix and configuration, then closes the session automatically once the patch installer exits.")
                     }
                 } else {
                     Section {

@@ -3283,8 +3283,9 @@ struct ContentView: View {
         // madeira-bcd: a game seen for the first time starts with Madeira's recommended
         // settings (GameRecommendationsApply.swift).
         var entry = entry
+        let isPatch = GamePatchRunner.isPatchEntry(entry)
         let isNew = !library.entries.contains { $0.id == entry.id }
-        if GameRecommendations.prepare(&entry, new: isNew) { library.save(entry) }
+        if !isPatch, GameRecommendations.prepare(&entry, new: isNew) { library.save(entry) }
         // (engine-switch) a game set to an engine that registered itself (a jitless engine) starts there.
         // JIT is asked for only if that engine says it needs it. No engine registered: never taken.
         if let outside = entry.outsideEngine {
@@ -3303,7 +3304,7 @@ struct ContentView: View {
         if entry.runsOnWineLinux, let why = ObeliskLinuxSession.windowsEngineReason(for: entry) {
             entry.engine = "ios"
             entry.engineBy = "madeira"   // (engine-choice) not the player's pick
-            library.save(entry)
+            if !isPatch { library.save(entry) }
             LogStore.shared.log("[linux-auto-windows] \(entry.title): set to Wine iOS: \(why.log); off: env.MADEIRA_LINUX_AUTO_WINDOWS = 0")
             library.preparing = nil   // the starting screen would cover the question
             engineSwitched = EngineSwitch(entry: entry, message: why.player)
