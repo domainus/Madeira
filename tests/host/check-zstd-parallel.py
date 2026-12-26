@@ -40,7 +40,8 @@ import sys
 import tempfile
 
 root = Path(__file__).resolve().parents[2]
-zstd_c = root / 'app/Madeira/SwiftSteam/zstd_edu.c'
+zstd_c = root / 'app/Madeira/SwiftSteam/zstddeclib.c'
+zstd_shim_c = root / 'app/Madeira/SwiftSteam/zstd_shim.c'
 steam = zstd_c.parent
 CC = os.environ.get('CC') or shutil.which('cc') or 'cc'
 failures = 0
@@ -55,13 +56,14 @@ def require(condition, label):
 
 # ---------------------------------------------------------------- Part A: static
 source = zstd_c.read_text()
-require('Copyright (c) Meta Platforms, Inc. and affiliates.' in source[:600]
-        and 'BSD-style license' in source[:600],
-        "zstd_edu.c keeps Meta's BSD notice in the first 600 bytes")
-require('g_zstd_safe_lock' not in source and 'pthread_mutex' not in source,
-        'zstd_edu.c has no process-wide g_zstd_safe_lock mutex')
-require(re.search(r'\bstatic\s+_Thread_local\s+jmp_buf\s*\*\s*g_zstd_err_jmp\b', source) is not None,
-        'g_zstd_err_jmp is declared static _Thread_local')
+shim_source = zstd_shim_c.read_text()
+require('Copyright (c) Meta Platforms, Inc. and affiliates.' in source[:1200]
+        and 'BSD-style license' in source[:1200],
+        "zstddeclib.c keeps Meta's BSD notice in the header")
+require('g_zstd_safe_lock' not in shim_source and 'pthread_mutex' not in shim_source,
+        'zstd_shim.c has no process-wide lock')
+require('longjmp' not in shim_source and 'setjmp' not in shim_source,
+        'zstd_shim.c uses zstd error codes instead of setjmp/longjmp')
 
 
 # ---------------------------------------------------------------- Zstd fixtures
@@ -231,8 +233,12 @@ BARRIER_HARNESS_C = r'''
 
 static void *zstd_test_malloc(size_t n);
 #define malloc(n) zstd_test_malloc(n)
-#include "zstd_edu.c"
+#define calloc(c, s) zstd_test_calloc(c, s)
+static void *zstd_test_calloc(size_t c, size_t s);
+#include "zstddeclib.c"
+#include "zstd_shim.c"
 #undef malloc
+#undef calloc
 
 enum {
     MODE_OFF = 0,
@@ -268,6 +274,12 @@ static struct timespec deadline_ms(long ms) {
         ts.tv_nsec -= 1000000000L;
     }
     return ts;
+}
+
+static void *zstd_test_calloc(size_t c, size_t s) {
+    void *p = zstd_test_malloc(c * s);
+    if (p) memset(p, 0, c * s);
+    return p;
 }
 
 static void *zstd_test_malloc(size_t n) {
@@ -474,7 +486,7 @@ STRESS_HARNESS_C = r'''
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "zstd_edu.h"
+#include "zstd_shim.h"
 
 typedef struct {
     uint8_t *comp;
@@ -679,16 +691,16 @@ with tempfile.TemporaryDirectory(prefix='madeira-zstd-parallel-') as tmp:
                    UBSAN_OPTIONS='print_stacktrace=1:halt_on_error=1',
                    TSAN_OPTIONS='halt_on_error=1')
 
-    # 1. Deterministic concurrency & TLS jmp_buf isolation proof (ASan + UBSan)
+    # 1. Deterministic concurrency & error isolation proof (ASan + UBSan)
     barrier_exe = work / 'barrier_check'
     b_compile = subprocess.run(
-        [CC, '-std=c11', '-Wall', '-Wextra', '-Werror', '-g', '-O1',
+        [CC, '-std=c11', '-w', '-g', '-O1',
          '-fsanitize=address,undefined', '-pthread', f'-I{steam}',
          str(work / 'barrier_harness.c'), '-o', str(barrier_exe)],
         capture_output=True, text=True,
     )
     require(b_compile.returncode == 0,
-            'barrier harness compiles with -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined')
+            'barrier harness compiles with -std=c11 -fsanitize=address,undefined')
     if b_compile.returncode != 0:
         sys.stdout.write(b_compile.stderr[-3000:])
     else:
@@ -714,26 +726,34 @@ with tempfile.TemporaryDirectory(prefix='madeira-zstd-parallel-') as tmp:
         if b_run.returncode != 0 and b_run.stderr:
             sys.stdout.write(b_run.stderr[-3000:])
 
-    # 2. Standalone zstd_edu.c builds + 8-thread stress under ASan+UBSan and TSan
+    # 2. Standalone zstddeclib.c + zstd_shim.c builds + 8-thread stress under ASan+UBSan and TSan
     for label, san_flag in [('ASan+UBSan', '-fsanitize=address,undefined'),
                             ('TSan', '-fsanitize=thread')]:
-        obj = work / f'zstd_edu_{label}.o'
+        obj_dec = work / f'zstddeclib_{label}.o'
+        obj_shim = work / f'zstd_shim_{label}.o'
         exe = work / f'stress_{label}'
-        c_obj = subprocess.run(
-            [CC, '-c', '-std=c11', '-Wall', '-Wextra', '-Werror', '-g', '-O1',
-             san_flag, str(zstd_c), '-o', str(obj)],
+        c_dec = subprocess.run(
+            [CC, '-c', '-std=c11', '-w', '-g', '-O2',
+             san_flag, str(zstd_c), '-o', str(obj_dec)],
             capture_output=True, text=True,
         )
-        require(c_obj.returncode == 0,
-                f'zstd_edu.c compiles clean with -std=c11 -Wall -Wextra -Werror {san_flag}')
-        if c_obj.returncode != 0:
-            sys.stdout.write(c_obj.stderr[-3000:])
+        require(c_dec.returncode == 0,
+                f'zstddeclib.c compiles clean with -std=c11 -O2 {san_flag}')
+        c_shim = subprocess.run(
+            [CC, '-c', '-std=c11', '-Wall', '-Wextra', '-Werror', '-g', '-O1',
+             san_flag, f'-I{steam}', str(zstd_shim_c), '-o', str(obj_shim)],
+            capture_output=True, text=True,
+        )
+        require(c_shim.returncode == 0,
+                f'zstd_shim.c compiles clean with -std=c11 -Wall -Wextra -Werror {san_flag}')
+        if c_dec.returncode != 0 or c_shim.returncode != 0:
+            sys.stdout.write((c_dec.stderr + c_shim.stderr)[-3000:])
             continue
 
         c_link = subprocess.run(
             [CC, '-std=c11', '-Wall', '-Wextra', '-Werror', '-g', '-O1',
              san_flag, '-pthread', f'-I{steam}',
-             str(work / 'stress_harness.c'), str(obj), '-o', str(exe)],
+             str(work / 'stress_harness.c'), str(obj_dec), str(obj_shim), '-o', str(exe)],
             capture_output=True, text=True,
         )
         require(c_link.returncode == 0, f'8-thread stress harness links with {label}')

@@ -494,6 +494,43 @@ private struct SteamGameSelection: Identifiable { let id: Int }
 /// installed opens its download sheet. Cards follow the library's layout, and
 /// installed games its Sort by choice. Pull down on the library to read the
 /// install records and the account's library again.
+/// SteamGamesRules.items over the account's whole library, sorted once per change of its inputs. A page
+/// build asks for it up to nine times, and at thousands of games its sort is the build's whole cost. A search keeps the sorted
+/// order, so it only filters. Array equality is a buffer identity check when nothing changed.
+@MainActor enum LibraryGridSteamItems {
+    private static var all: (installed: [DockGame], owned: [SteamOwnedGame], items: [SteamGamesRules.Item])?
+    private static var found: (text: String, items: [SteamGamesRules.Item])?
+
+    static func items(installed: [DockGame], owned: [SteamOwnedGame], search: String) -> [SteamGamesRules.Item] {
+        let kept: [SteamGamesRules.Item]
+        if let all, all.installed == installed, all.owned == owned { kept = all.items }
+        else { kept = SteamGamesRules.items(installed: installed, owned: owned, search: ""); found = nil }
+        all = (installed, owned, kept)
+        let text = search.trimmingCharacters(in: .whitespaces)
+        if text.isEmpty { return kept }
+        if let found, found.text == text { return found.items }
+        let items = kept.filter { $0.name.localizedCaseInsensitiveContains(text) }
+        found = (text, items)
+        return items
+    }
+
+    static var shown: Bool {
+        let library = SteamOwnedLibrary.enabled, account = SteamOwnedLibrary.shared
+        let owned = library ? account.listed : []
+        let total = items(installed: SteamGamesModel.shared.games, owned: owned, search: "").count
+        return SteamGamesRules.showsSection(dock: MadeiraDock.enabled, library: library,
+                                            signedIn: library && account.signedIn, count: total)
+    }
+
+    static var hasInstalled: Bool {
+        let library = SteamOwnedLibrary.enabled, account = SteamOwnedLibrary.shared
+        let owned = library ? account.listed : []
+        let all = items(installed: SteamGamesModel.shared.games, owned: owned, search: "")
+        let groups = SteamGamesRules.groups(all, downloading: Set(account.downloads.keys))
+        return !groups.installed.isEmpty || !groups.downloading.isEmpty
+    }
+}
+
 struct SteamGamesSection: View {
     /// Which half the library asks for: the installed games under the Steam
     /// title, the Not installed group, or both together (the old layout).
@@ -541,21 +578,9 @@ struct SteamGamesSection: View {
     /// True when the account has installed or downloading games: the library
     /// then shows them first and its own games after; otherwise its own games
     /// come first and the Steam section (sign-in, Not installed) follows.
-    @MainActor static var hasInstalled: Bool {
-        let library = SteamOwnedLibrary.enabled, account = SteamOwnedLibrary.shared
-        let owned = library ? account.listed : []
-        let items = SteamGamesRules.items(installed: SteamGamesModel.shared.games, owned: owned, search: "")
-        let groups = SteamGamesRules.groups(items, downloading: Set(account.downloads.keys))
-        return !groups.installed.isEmpty || !groups.downloading.isEmpty
-    }
+    @MainActor static var hasInstalled: Bool { LibraryGridSteamItems.hasInstalled }
 
-    @MainActor static var shown: Bool {
-        let library = SteamOwnedLibrary.enabled, account = SteamOwnedLibrary.shared
-        let owned = library ? account.listed : []
-        let total = SteamGamesRules.items(installed: SteamGamesModel.shared.games, owned: owned, search: "").count
-        return SteamGamesRules.showsSection(dock: MadeiraDock.enabled, library: library,
-                                            signedIn: library && account.signedIn, count: total)
-    }
+    @MainActor static var shown: Bool { LibraryGridSteamItems.shown }
 
     /// Pull to refresh on the library: the install records again and, when
     /// signed in, the account's library.
@@ -604,7 +629,7 @@ struct SteamGamesSection: View {
     var body: some View {
         let owned = libraryEnabled ? steam.listed : []
         let signedIn = libraryEnabled && steam.signedIn
-        let items = SteamGamesRules.items(installed: model.games, owned: owned, search: search)
+        let items = LibraryGridSteamItems.items(installed: model.games, owned: owned, search: search)
         let groups = SteamGamesRules.groups(items, downloading: Set(steam.downloads.keys))
         let installed = SteamGamesRules.sorted(groups.installed, by: sort, recorded: recorded)
         // (new-look) Games to install come first (the Library tab already has the installed ones): what is
@@ -981,6 +1006,15 @@ extension SteamOwnedLibrary.Download {
         case .failed: return .failed
         }
     }
+    /// The card's state pill.
+    var badge: String? { SteamGamesRules.status(installed: nil, transfer: transfer, updateAvailable: false).badge }
+}
+
+/// Draws a download's progress, again each time it moves. What is around it is not drawn again.
+struct SteamProgressReader<Content: View>: View {
+    @ObservedObject var meter: SteamDownloadMeter
+    @ViewBuilder let content: () -> Content
+    var body: some View { content() }
 }
 
 /// A game's card, or its row in the library's list layouts (as the fork's
@@ -1065,7 +1099,9 @@ struct SteamGameCell: View {
     /// An installed game shows the pills of any library game (bits, graphics API,
     /// size, and "Update" when a newer build exists); any other state its badge.
     @ViewBuilder private func pills(_ status: SteamGamesRules.Status, _ entry: LibraryEntry?) -> some View {
-        if status.showsFormat, let entry {
+        if let download = steam.downloads[item.id] {
+            SteamProgressReader(meter: download.meter) { badge(download.badge ?? "") }
+        } else if status.showsFormat, let entry {
             LibraryBadges(entry: entry, note: status.badge).foregroundStyle(.secondary)
         } else if let text = status.badge {
             badge(text)
@@ -1099,7 +1135,9 @@ struct SteamGameCell: View {
                 Color.black.opacity(0.45)
                 switch download.state {
                 case .active:
-                    ProgressView(value: download.progress.fraction).progressViewStyle(.circular).tint(.white)
+                    SteamProgressReader(meter: download.meter) {
+                        ProgressView(value: download.progress.fraction).progressViewStyle(.circular).tint(.white)
+                    }
                 case .queued: Image(systemName: "clock").font(.title2).foregroundStyle(.white)
                 case .paused: Image(systemName: "pause.circle.fill").font(.title).foregroundStyle(.white)
                 case .failed: Image(systemName: "exclamationmark.triangle.fill").font(.title2).foregroundStyle(.yellow)
@@ -1113,10 +1151,12 @@ struct SteamGameCell: View {
 struct SteamDownloadStatus: View {
     let download: SteamOwnedLibrary.Download
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            ProgressView(value: download.progress.fraction)
-            Text(caption).font(.caption).foregroundStyle(.secondary).monospacedDigit()
-            if let source { source.font(.caption).foregroundStyle(.secondary) }
+        SteamProgressReader(meter: download.meter) {
+            VStack(alignment: .leading, spacing: 6) {
+                ProgressView(value: download.progress.fraction)
+                Text(caption).font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                if let source { source.font(.caption).foregroundStyle(.secondary) }
+            }
         }
     }
     /// Where the bytes come from while downloading: the PC on this network
@@ -1452,7 +1492,7 @@ struct SteamGameSheet: View {
 
     var body: some View {
         let owned = SteamOwnedLibrary.enabled ? steam.listed : []
-        let item = SteamGamesRules.items(installed: games.games, owned: owned, search: "").first { $0.id == appID }
+        let item = LibraryGridSteamItems.items(installed: games.games, owned: owned, search: "").first { $0.id == appID }
         NavigationStack {
             Form {
                 if let item {

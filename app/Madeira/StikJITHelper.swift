@@ -686,26 +686,17 @@ enum StikJITHelper {
     /// `main`: the largest 64-bit exe, when it is a fixed-base one ([fixed-base-check]).
     static func fixedBaseWindowWalk(in folder: URL, limited: Bool) -> (need: (mb: Int, exe: String)?, summary: String, main: FixedBaseProgram?) {
         let winBase: UInt64 = 0x140000000, ceiling: UInt64 = 0x180000000
-        guard let walker = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: nil,
-                                                          options: [.skipsHiddenFiles, .skipsPackageDescendants]) else {
+        guard let walk = programsWalk(under: folder, limit: 256, limited: limited) else {
             return (need: nil, summary: "folder could not be opened", main: nil)
         }
         var best: (end: UInt64, exe: String)? = nil
         var largest: (bytes: Int, program: FixedBaseProgram?)? = nil
+        let started = walk.started
+        var stopped = walk.stopped
         var seen = 0
-        var entries = 0
-        var stopped = "end of folder"
-        let started = Date()
-        for case let url as URL in walker {
-            entries += 1
-            if limited {
-                if entries > 200_000 { stopped = "entry limit 200000"; break }
-                if entries % 256 == 0, Date().timeIntervalSince(started) > 3 { stopped = "time limit 3 s"; break }
-            }
-            guard url.pathExtension.lowercased() == "exe" else { continue }
+        for url in walk.urls {
             if limited, Date().timeIntervalSince(started) > 3 { stopped = "time limit 3 s"; break }
             seen += 1
-            if seen > 256 { break }
             guard let fh = try? FileHandle(forReadingFrom: url) else { continue }
             let head = (try? fh.read(upToCount: 4096)) ?? Data()
             try? fh.close()
@@ -721,11 +712,77 @@ enum StikJITHelper {
                 best = (end: end, exe: url.lastPathComponent)
             }
         }
-        let summary = "entries=\(entries) exes=\(min(seen, 256)) stopped=\(seen > 256 ? "exe limit 256" : stopped)"
+        let summary = "entries=\(walk.entries) exes=\(min(seen, 256)) stopped=\(walk.hitLimit ? "exe limit 256" : stopped)"
             + (best == nil && stopped != "end of folder" ? " (stopped early: a fixed-base exe after this point is not seen; set exe-window-mb by hand if the game needs it)" : "")
         guard let found = best else { return (need: nil, summary: summary, main: largest?.program) }
         let mb = Int((found.end - winBase + (16 << 20) - 1) >> 24) * 16
         return (need: (mb: mb, exe: found.exe), summary: summary, main: largest?.program)
+    }
+
+    /// The first `limit` .exe files under `folder`, without hidden items, package contents or
+    /// linked folders: what FileManager's enumerator finds, in its order, without making a URL
+    /// for each of a game's thousands of other files.
+    static func programs(under folder: URL, limit: Int) -> [URL] {
+        var found: [URL] = []
+        func walk(_ directory: String) {
+            guard let stream = opendir(directory) else { return }
+            defer { closedir(stream) }
+            while found.count < limit, let entry = readdir(stream) {
+                let isFolder = entry.pointee.d_type == UInt8(DT_DIR)
+                let name = UnsafeRawPointer(entry).advanced(by: MemoryLayout<dirent>.offset(of: \.d_name)!)
+                    .assumingMemoryBound(to: CChar.self)
+                let dot = strrchr(name, 0x2e)   // "."
+                let isProgram = dot.map { strcasecmp($0, ".exe") == 0 } ?? false
+                guard isFolder || isProgram, name.pointee != 0x2e else { continue }
+                let path = directory + "/" + String(cString: name)
+                if isProgram { found.append(URL(fileURLWithPath: path)) }
+                // Only a name with an extension can be a package (Game.app).
+                if isFolder, dot == nil || (try? URL(fileURLWithPath: path).resourceValues(forKeys: [.isPackageKey]))?.isPackage != true {
+                    walk(path)
+                }
+            }
+        }
+        walk(folder.path)
+        return found
+    }
+
+    private static func programsWalk(under folder: URL, limit: Int, limited: Bool) -> (urls: [URL], entries: Int, stopped: String, hitLimit: Bool, started: Date)? {
+        guard let root = opendir(folder.path) else { return nil }
+        closedir(root)
+        var found: [URL] = []
+        var entries = 0
+        var stopped = "end of folder"
+        var hitLimit = false
+        let started = Date()
+        func walk(_ directory: String) {
+            guard let stream = opendir(directory) else { return }
+            defer { closedir(stream) }
+            while stopped == "end of folder", !hitLimit, let entry = readdir(stream) {
+                let name = UnsafeRawPointer(entry).advanced(by: MemoryLayout<dirent>.offset(of: \.d_name)!)
+                    .assumingMemoryBound(to: CChar.self)
+                if name.pointee == 0x2e { continue }   // hidden items, "." and ".."
+                entries += 1
+                if limited {
+                    if entries > 200_000 { stopped = "entry limit 200000"; break }
+                    if entries % 256 == 0, Date().timeIntervalSince(started) > 3 { stopped = "time limit 3 s"; break }
+                }
+                let isFolder = entry.pointee.d_type == UInt8(DT_DIR)
+                let dot = strrchr(name, 0x2e)   // "."
+                let isProgram = dot.map { strcasecmp($0, ".exe") == 0 } ?? false
+                guard isFolder || isProgram else { continue }
+                let path = directory + "/" + String(cString: name)
+                if isProgram {
+                    if found.count >= limit { hitLimit = true; break }
+                    found.append(URL(fileURLWithPath: path))
+                }
+                // Only a name with an extension can be a package (Game.app).
+                if isFolder, dot == nil || (try? URL(fileURLWithPath: path).resourceValues(forKeys: [.isPackageKey]))?.isPackage != true {
+                    walk(path)
+                }
+            }
+        }
+        walk(folder.path)
+        return (found, entries, stopped, hitLimit, started)
     }
 
     /// A 64-bit exe that can only load at its own address (relocations stripped, or none).

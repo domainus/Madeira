@@ -28,7 +28,9 @@ only. If the web view cannot finish a login, sign in in Safari and paste the
 final page's address.
 
 The library lists the account's games that work on Windows. Covers come from
-GOG's game database. GOG games are DRM-free: they play without a sign-in, and a
+GOG's game database: the list shows at once with GOG's wide pictures, the tall
+covers follow, and one GOG did not answer for is looked up again on the next
+refresh. GOG games are DRM-free: they play without a sign-in, and a
 sign-in is only needed to download and update.
 
 `env.MADEIRA_GOG = 0` hides everything GOG. Installed GOG games then stay in the
@@ -48,10 +50,15 @@ folder. Every chunk is checked by the MD5 of its compressed bytes and of its
 contents, and a file with an MD5 is checked as a whole. Each file is written to
 a temporary name and then renamed into place. Free space is checked before
 any chunk is fetched. Pause keeps finished files, and a journal lets Resume skip
-them. Signed CDN addresses are renewed when GOG stops accepting them. Update
+them. The file a pause or a lost connection stopped stays under its temporary name
+(`.<name>.madeira-part`): the next run checks each chunk in it by its MD5 and fetches
+only the others. A temporary file that no file needs any more is removed when the
+next download starts. If the finished file fails its checksum after that, it starts
+over once. Signed CDN addresses are renewed when GOG stops accepting them. Update
 keeps files whose checksum is unchanged and deletes files the new build no longer
 has. Repair checks every chunk of every installed file. Cancel removes a partial
-first install; it stops an update or repair without deleting the game.
+first install; it stops an update or repair without deleting the game, and removes
+its temporary file.
 
 In the background a download runs for the grace period iOS allows, then pauses
 cleanly and continues when Madeira is active again. Downloads also pause for a
@@ -145,6 +152,9 @@ catalog entry, the Game details page, and that the GOG code uses no Epic store
 types. The Swift code has not been compiled on this branch. It needs
 the app build and a device test of sign-in, listing, install, Play,
 pause/resume, update, repair and uninstall.
+
+`python3 tests/host/check-store-resume.py` interrupts Epic, GOG and EA downloads from
+a local server (macOS) and checks the files and how much was fetched again.
 
 ## Credits
 
