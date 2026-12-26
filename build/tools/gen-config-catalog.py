@@ -239,6 +239,12 @@ OVERLAY = {
                         "descriptor in them are still the same, instead of building them again. 0: every draw builds "
                         "them, as before. 2: diagnostic, builds both, logs any difference as [table-reuse] and uses the "
                         "ones built as before (slower than 0). Read once per game start."},
+    "pso-stage-memo": {"category": "Direct3D 12", "title": "Remember converted shaders while the game runs",
+                "kind": "bool", "default": "1",
+                "note": "Default on. A pipeline whose shaders, root signature, vertex layout and options were converted "
+                        "before in this session takes the finished result from memory (16 MB at most) instead of hashing "
+                        "the shaders byte by byte and reading the shader cache's files again. The files stay as they "
+                        "are. 0: every pipeline goes through the files, as before. Read once per game start."},
     "addr-scan": {"category": "Direct3D 12", "title": "Quicker GPU-address lookups",
                 "kind": "bool", "default": "1",
                 "note": "Default on. Finding the buffer behind a GPU address (every vertex buffer, index buffer and root "

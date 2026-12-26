@@ -17113,8 +17113,9 @@ struct mad_convert_opts {
     /* madeira-bcd pso-lazy-libs: set, the conversion's shader-cache key comes
      * back here (ok = 1 when the cache file is there to be read again) and a new
      * library is not entered in the shared-library table, so the pipeline can
-     * drop it (mad_lzlib_drop). */
-    struct mad_lzkey { UINT64 key[2]; int ok; } *lz;
+     * drop it (mad_lzlib_drop). bare = 1: the stage was remembered (stage memo),
+     * its file is there and no library was made: the function comes back 0. */
+    struct mad_lzkey { UINT64 key[2]; int ok, bare; } *lz;
 };
 static obj_handle_t mad_convert_stage_opts(struct mad_device *d, struct mad_rootsig *rs,
                                       const void *dxil, SIZE_T dxil_len, const char *entry,
@@ -17172,10 +17173,52 @@ static char g_sc_rt[96];
 static UINT32 g_scn;
 static int mad_scn_has(const UINT64 key[2]);
 
-struct mad_sc_hash { UINT64 a, b; };
+/* MEMORY-ONLY HASH, for keys that never leave this process (stage memo, shared
+ * libraries): two polynomials over the prime 2^61 - 1, each at a point drawn at
+ * start, 30 bytes a step instead of one. Every feed is its length, then its bytes
+ * zero-padded to 30, taken as 60-bit coefficients, so different inputs are
+ * different polynomials, and two of degree n agree at a random point with
+ * probability n / 2^61 at most. For 64 KB of input and both points that is below
+ * 2^-95 a pair, whatever the bytes are: 2^-62 for 100,000 stages at once. */
+#define MAD_M61 ((1ull << 61) - 1)
+#define MAD_M60 ((1ull << 60) - 1)
+static UINT64 g_mh[2][4];   /* each point's powers 1-4 */
+static inline UINT64 mad_m61(unsigned __int128 x) {   /* x mod 2^61 - 1, up to a few above it */
+    UINT64 y = (UINT64)(x & MAD_M61) + (UINT64)(x >> 61);
+    return (y & MAD_M61) + (y >> 61);
+}
+static inline UINT64 mad_mh_step(UINT64 h, const UINT64 w[4], const UINT64 k[4]) {
+    return mad_m61((unsigned __int128)h * k[3] + (unsigned __int128)k[2] * w[0] + (unsigned __int128)k[1] * w[1] +
+                   (unsigned __int128)k[0] * w[2] + w[3]);
+}
+static inline void mad_mh_words(UINT64 w[4], const unsigned char *c) {   /* 30 bytes */
+    memcpy(&w[0], c, 8); memcpy(&w[1], c + 7, 8); memcpy(&w[2], c + 15, 8); memcpy(&w[3], c + 22, 8);
+    w[0] &= MAD_M60; w[1] >>= 4; w[2] &= MAD_M60; w[3] >>= 4;
+}
+static void mad_mh_init(void) {
+    LARGE_INTEGER q; UINT64 x; int i, j;
+    QueryPerformanceCounter(&q);
+    x = (UINT64)q.QuadPart ^ ((UINT64)GetCurrentThreadId() << 40) ^ (UINT64)(ULONG_PTR)&q;
+    for (i = 0; i < 2; i++) {
+        UINT64 z = x += 0x9e3779b97f4a7c15ull;   /* splitmix64 */
+        z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ull; z = (z ^ (z >> 27)) * 0x94d049bb133111ebull; z ^= z >> 31;
+        g_mh[i][0] = z % (MAD_M61 - 2) + 2;
+        for (j = 1; j < 4; j++) g_mh[i][j] = mad_m61((unsigned __int128)g_mh[i][j - 1] * g_mh[i][0]);
+    }
+}
+struct mad_sc_hash { UINT64 a, b; int mem; };   /* mem: the memory-only hash; both halves start at 1 */
+static void mad_mh_feed(struct mad_sc_hash *h, const void *p, SIZE_T n) {
+    const unsigned char *c = (const unsigned char *)p; unsigned char last[30] = { 0 };
+    UINT64 w[4] = { (UINT64)n, 0, 0, 0 }, a = mad_mh_step(h->a, w, g_mh[0]), b = mad_mh_step(h->b, w, g_mh[1]);
+    for (; n >= 30; n -= 30, c += 30) { mad_mh_words(w, c); a = mad_mh_step(a, w, g_mh[0]); b = mad_mh_step(b, w, g_mh[1]); }
+    if (n) { memcpy(last, c, n); mad_mh_words(w, last); a = mad_mh_step(a, w, g_mh[0]); b = mad_mh_step(b, w, g_mh[1]); }
+    h->a = a; h->b = b;
+}
+static void mad_mh_end(const struct mad_sc_hash *h, UINT64 *k0, UINT64 *k1) { *k0 = h->a % MAD_M61; *k1 = h->b % MAD_M61; }
 static void mad_sc_feed(struct mad_sc_hash *h, const void *p, SIZE_T n) {
     const unsigned char *c = (const unsigned char *)p; SIZE_T i;
     UINT64 a = h->a, b = h->b;
+    if (h->mem) { mad_mh_feed(h, p, n); return; }
     for (i = 0; i < n; i++) {
         a = (a ^ c[i]) * 0x100000001b3ull;
         b = (b + c[i] + 1) * 0x9e3779b97f4a7c15ull; b ^= b >> 31;
@@ -17195,8 +17238,7 @@ static void mad_sc_feed_blob(struct mad_sc_hash *h, UINT64 p, UINT64 n) {
 /* The key: every input field. Output pointers and capacities are left out on
  * purpose -- the sizing call and the real call carry different ones and must
  * find the same entry. */
-static void mad_sc_key(const struct madeira_ir_convert_args *a, UINT64 key[2]) {
-    struct mad_sc_hash h = { 0xcbf29ce484222325ull, 0x84222325cbf29ce4ull };
+static void mad_sc_key_from(struct mad_sc_hash h, const struct madeira_ir_convert_args *a, UINT64 key[2]) {
     const struct madeira_ir_input_layout *lay = (const struct madeira_ir_input_layout *)(uintptr_t)a->layout;
     mad_sc_feed(&h, g_sc_stamp, strlen(g_sc_stamp) + 1);
     mad_sc_feed(&h, g_sc_rt, sizeof g_sc_rt);
@@ -17224,6 +17266,10 @@ static void mad_sc_key(const struct madeira_ir_convert_args *a, UINT64 key[2]) {
     mad_sc_feed_blob(&h, a->gs_bytecode, a->gs_bytecode_len);
     mad_sc_feed_u64(&h, ((UINT64)(a->out_air_ranges != 0) << 1) | (a->out_air_ranges2 != 0));
     key[0] = h.a; key[1] = h.b;
+}
+static void mad_sc_key(const struct madeira_ir_convert_args *a, UINT64 key[2]) {   /* the file's name */
+    struct mad_sc_hash h = { 0xcbf29ce484222325ull, 0x84222325cbf29ce4ull };
+    mad_sc_key_from(h, a, key);
 }
 
 static void mad_sc_rmtree(const WCHAR *dir) {
@@ -17353,6 +17399,7 @@ static void mad_pso_archive_init(void) {
     if (a.ret) d3d12_log("[madeira-d3d12] pso-archive: compiled pipelines kept in %ls (madeira.cfg pso-archive)\n", dir);
     else d3d12_log("[madeira-d3d12] pso-archive: winemetal took no archive directory (no op 11, or remote mode); Metal's cache only\n");
 }
+static int g_stm_on;   /* see STAGE MEMO; set with g_sc_on */
 static int mad_sc_init(void) {
     static SRWLOCK lk = SRWLOCK_INIT;
     if (g_sc_on >= 0) return g_sc_on;
@@ -17414,6 +17461,9 @@ static int mad_sc_init(void) {
         }
         if (on) d3d12_log("[madeira-d3d12] shader cache ON: %ls, identity '%s' (%s; madeira.cfg shader-cache = 0 turns it off)\n", g_sc_dir, g_sc_stamp, g_sc_rt);
         else d3d12_log("[madeira-d3d12] shader cache off\n");
+        if (on && mad_cfg_int_pe("pso-stage-memo", 1)) {   /* default on; 0: every pipeline looks its converted stages up in the shader cache's files again */
+            mad_mh_init(); g_stm_on = 1;
+        }
         if (on) { mad_scn_init(); mad_pso_archive_init(); MemoryBarrier(); }   /* shader-cache-native: g_scn before g_sc_on */
         g_sc_on = on;
     }
@@ -17917,6 +17967,12 @@ static void mad_libshare_key(const void *bytes, SIZE_T len, const char *name, UI
     const unsigned char *c = bytes;
     SIZE_T nlen = strlen(name) + 1, i;
     UINT64 a = 0x6a09e667f3bcc908ull, b = 0xbb67ae8584caa73bull;
+    if (g_stm_on) {   /* a key for this process only */
+        struct mad_sc_hash h = { 1, 1, 1 };
+        mad_mh_feed(&h, bytes, len); mad_mh_feed(&h, name, nlen);
+        mad_mh_end(&h, k0, k1);
+        return;
+    }
     for (i = 0; i < len + nlen; i++) {
         unsigned char x = i < len ? c[i] : (unsigned char)name[i - len];
         a = (a ^ x) * 0x100000001b3ull;
@@ -18232,15 +18288,15 @@ static int mad_lzlib_on(void) {
 /* The pipeline's stages may be dropped: each has a cache file and a name the
  * pipeline holds whole. */
 static int mad_lzlib_can_drop(const struct mad_pso *p, const struct mad_lzkey *vs, const struct mad_lzkey *ps) {
-    int ok = p->vs_fn && vs->ok && strlen(p->vs_name) < sizeof p->vs_name - 1 &&
-             (!p->ps_fn || (ps && ps->ok && strlen(p->ps_name) < sizeof p->ps_name - 1));
+    int ok = (p->vs_fn || vs->bare) && vs->ok && strlen(p->vs_name) < sizeof p->vs_name - 1 &&
+             (!(p->ps_fn || (ps && ps->bare)) || (ps && ps->ok && strlen(p->ps_name) < sizeof p->ps_name - 1));
     if (!ok) InterlockedIncrement(&g_lzlib_kept);
     return ok;
 }
 static void mad_lzlib_drop(struct mad_pso *p, const struct mad_lzkey *vs, const struct mad_lzkey *ps) {
     LONG n;
     p->lz_vs_key[0] = vs->key[0]; p->lz_vs_key[1] = vs->key[1];
-    p->lz_has_ps = p->ps_fn != 0;
+    p->lz_has_ps = p->ps_fn || (ps && ps->bare);
     if (p->lz_has_ps) { p->lz_ps_key[0] = ps->key[0]; p->lz_ps_key[1] = ps->key[1]; }
     if (p->vs_fn) NSObject_release(p->vs_fn);
     if (p->vs_lib) NSObject_release(p->vs_lib);
@@ -18282,6 +18338,15 @@ static int mad_lzlib_stage(struct mad_pso *p, const UINT64 key[2], const char *n
     if (!fn) { NSObject_release(lib); return 0; }
     mad_libshare_add(k0, k1, lib, fn);
     *lib_out = lib; *fn_out = fn;
+    return 1;
+}
+/* A graphics pipeline that must keep its libraries (mad_lzlib_can_drop said no)
+ * needs the one a remembered stage left out. 0: its file went away just now; the
+ * pipeline is then dropped like the others and its first draw tries again. */
+static int mad_lzlib_fill(struct mad_pso *p, const struct mad_lzkey *vs, const struct mad_lzkey *ps) {
+    if (vs->bare && !mad_lzlib_stage(p, vs->key, p->vs_name, &p->vs_lib, &p->vs_fn)) return 0;
+    if (ps->bare && !mad_lzlib_stage(p, ps->key, p->ps_name, &p->ps_lib, &p->ps_fn)) return 0;
+    p->rp.vertex_function = p->vs_fn; p->rp.fragment_function = p->ps_fn;
     return 1;
 }
 /* Called with p->rlock held, before the pipeline is built. */
@@ -18478,6 +18543,100 @@ static void mad_convert_note_time(LONG64 t0, int retried) {
     }
 }
 
+/* STAGE MEMO (madeira.cfg pso-stage-memo, default 1). A pipeline whose stages were
+ * converted before still hashed every shader byte by byte, opened and read the
+ * cache's file and hashed the library in it: 600,000 CPU cycles for two 12 KB shaders.
+ * This remembers, for the session, what a finished stage gave: the converter's
+ * answers without the library's bytes (the file layout, mad_sc_build_blob), the key
+ * of its library in the shared table and the key of its file. The memo's key is
+ * every input mad_sc_key reads, by content, plus the outputs asked for. It owns
+ * no library and no pointer of the game's: a hit takes its own references from the
+ * shared table (nothing leaves that), or, for a pso-lazy-libs pipeline, which drops
+ * its libraries at once, checks that the file is still there and makes none. When
+ * either says no the stage takes the path below, as when it was never seen. Only
+ * finished plain VS, PS and CS stages are remembered, never a refusal. Past
+ * MAD_STM_BYTES (or 3/4 of the slots) everything is forgotten and it starts over. */
+#define MAD_STM_SLOTS 32768u
+#define MAD_STM_BYTES (16u << 20)
+struct mad_stm { UINT64 k[2], share[2], sc[2]; UINT32 off, size; int sc_ok; };   /* size 0: a free slot */
+static struct mad_stm *g_stm;
+static unsigned char *g_stm_mem;
+static UINT32 g_stm_used, g_stm_n;
+static SRWLOCK g_stm_lock = SRWLOCK_INIT;
+static volatile LONG g_stm_hits, g_stm_adds, g_stm_resets;
+
+static struct mad_stm *mad_stm_slot(const UINT64 k[2]) {
+    UINT32 i;
+    for (i = (UINT32)k[0] & (MAD_STM_SLOTS - 1); g_stm[i].size && (g_stm[i].k[0] != k[0] || g_stm[i].k[1] != k[1]);)
+        i = (i + 1) & (MAD_STM_SLOTS - 1);
+    return &g_stm[i];
+}
+/* Can this stage be remembered? Not without the shader cache, and not the
+ * emulated geometry and tessellation stages, which carry more outputs. */
+static int mad_stm_wanted(const struct mad_convert_opts *o) {
+    static int warm = -1;
+    if (!o || o->lib_only || o->lib2_out || o->tess_stage || o->air2 || o->gs_emulation || o->gs_stage || o->dtess) return 0;
+    if (!mad_sc_init() || !g_stm_on) return 0;
+    if (!o->lz) return mad_libshare_on();
+    if (warm < 0) warm = mad_cfg_int_pe("pso-warm", 0) > 0;   /* it compiles from the libraries at creation */
+    return !warm;
+}
+static void mad_stm_key(const struct madeira_ir_convert_args *a, UINT64 k[2]) {
+    struct mad_sc_hash h = { 1, 1, 1 };
+    mad_sc_feed_u64(&h, ((UINT64)(a->out_vs_inputs ? a->vs_input_cap : 0) << 1) | (a->out_locs != 0));
+    mad_sc_key_from(h, a, k);
+    h.a = k[0]; h.b = k[1];
+    mad_mh_end(&h, &k[0], &k[1]);
+}
+/* 1 with a's outputs filled and lib/fn referenced (lz: with its key instead). */
+static int mad_stm_get(struct madeira_ir_convert_args *a, const UINT64 k[2], struct mad_lzkey *lz, obj_handle_t *lib, obj_handle_t *fn) {
+    struct mad_stm *e; int ok = 0; LONG n;
+    AcquireSRWLockShared(&g_stm_lock);
+    e = g_stm ? mad_stm_slot(k) : NULL;
+    if (e && e->size && (lz ? e->sc_ok && mad_sc_exists(e->sc) : mad_libshare_find(e->share[0], e->share[1], lib, fn))) {
+        ok = mad_sc_apply(a, k, g_stm_mem + e->off, e->size);
+        if (ok && lz) { lz->key[0] = e->sc[0]; lz->key[1] = e->sc[1]; lz->ok = lz->bare = 1; }
+        else if (!ok && !lz) { NSObject_release(*fn); NSObject_release(*lib); *lib = *fn = 0; }
+    }
+    ReleaseSRWLockShared(&g_stm_lock);
+    if (!ok) return 0;
+    InterlockedIncrement(&g_sc_hit); mad_sc_stats();
+    n = InterlockedIncrement(&g_stm_hits);
+    if (n == 1 || !(n % 5000))
+        d3d12_log("[madeira-d3d12] pso-stage-memo: %ld stages answered from memory, %ld remembered (%u now, %u KB; emptied %ld times)\n",
+                  (long)n, (long)g_stm_adds, g_stm_n, g_stm_used >> 10, (long)g_stm_resets);
+    return 1;
+}
+static void mad_stm_add(const struct madeira_ir_convert_args *a, const UINT64 k[2], UINT64 share_k0, UINT64 share_k1, const struct mad_lzkey *lz) {
+    struct madeira_ir_convert_args b = *a; struct mad_stm *e; SIZE_T n, room; unsigned char *blob;
+    b.ret_len = 0; b.out_buf2 = 0;   /* everything but the libraries' bytes */
+    if (!(blob = mad_sc_build_blob(&b, k, &n))) return;
+    room = (n + 7) & ~(SIZE_T)7;   /* the blob starts with a header of UINT64s */
+    AcquireSRWLockExclusive(&g_stm_lock);
+    if (!g_stm_mem) g_stm_mem = malloc(MAD_STM_BYTES);   /* touched, and so resident, only as far as it is used */
+    if (!g_stm && g_stm_mem) g_stm = calloc(MAD_STM_SLOTS, sizeof *g_stm);
+    if (g_stm && room <= MAD_STM_BYTES) {
+        e = mad_stm_slot(k);
+        if (!e->size) {
+            if (g_stm_used + room > MAD_STM_BYTES || g_stm_n >= MAD_STM_SLOTS / 4 * 3) {
+                memset(g_stm, 0, MAD_STM_SLOTS * sizeof *g_stm);
+                g_stm_used = g_stm_n = 0; InterlockedIncrement(&g_stm_resets);
+                e = mad_stm_slot(k);
+            }
+            memcpy(g_stm_mem + g_stm_used, blob, n);
+            e->k[0] = k[0]; e->k[1] = k[1]; e->off = g_stm_used; e->size = (UINT32)n;
+            g_stm_used += (UINT32)room; g_stm_n++; InterlockedIncrement(&g_stm_adds);
+        }
+        e->share[0] = share_k0; e->share[1] = share_k1;
+        if (lz) {   /* a name mad_lzlib_can_drop would refuse is not answered bare */
+            e->sc[0] = lz->key[0]; e->sc[1] = lz->key[1];
+            e->sc_ok = lz->ok && strlen((const char *)(uintptr_t)a->out_entry) < sizeof ((struct mad_pso *)0)->vs_name - 1;
+        }
+    }
+    ReleaseSRWLockExclusive(&g_stm_lock);
+    free(blob);
+}
+
 /* ml1011: mad_convert_stage (the no-options wrapper) was removed -- every
  * caller now passes options, because the DXBC backend needs them. */
 static obj_handle_t mad_convert_stage_opts(struct mad_device *d, struct mad_rootsig *rs,
@@ -18499,6 +18658,10 @@ static obj_handle_t mad_convert_stage_opts(struct mad_device *d, struct mad_root
      * tried after a refusal. */
     struct madeira_ir_root_range *sized_ranges = NULL;
     int sized = 0, switched = 0;
+    const int stm = onepass && mad_stm_wanted(o);   /* stage memo */
+    int stm_hit = 0;
+    UINT64 stm_k[2];
+    obj_handle_t stm_lib = 0, stm_fn = 0;
 
     if (o && o->air) memset(o->air, 0, sizeof *o->air);   /* ml1008 */
     if (o && o->tess_stage && o->air2) memset(o->air2, 0, sizeof *o->air2);   /* ml1083 */
@@ -18522,6 +18685,10 @@ again:
         a.out_vs_inputs = (uint64_t)(uintptr_t)vsin; a.vs_input_cap = vsin ? vsin_cap : 0;
         a.out_locs = (uint64_t)(uintptr_t)locs; a.loc_cap = locs ? MAD_LOC_MAX : 0;
         if (buf2) { a.out_buf2 = (uint64_t)(uintptr_t)buf2; a.out_cap2 = cap2; }
+    }
+    if (stm && !switched) {   /* the ranges a retry switched to are not the key's */
+        mad_stm_key(&a, stm_k);
+        if ((stm_hit = mad_stm_get(&a, stm_k, o->lz, &stm_lib, &stm_fn))) goto converted;
     }
     mad_ir_convert_cached(&a);   /* madeira-bcd: persistent shader cache */
     if (a.ret_status != MADEIRA_IR_BUFFER_TOO_SMALL && a.ret_status != MADEIRA_IR_OK) {
@@ -18603,6 +18770,7 @@ again:
         o->lz->ok = 0;
         if (mad_sc_init()) { if (!mad_scn_key_again(&a, o->lz->key)) mad_sc_key(&a, o->lz->key); o->lz->ok = mad_sc_exists(o->lz->key); }
     }
+converted:
     free(sized_ranges);   /* the conversion is done; nothing below reads a.ranges */
     mad_convert_note_time(t0, retried);
     if (o && o->air) {   /* ml1008 */
@@ -18659,6 +18827,13 @@ again:
             t->ds_input_cp_size = a.ret_ds_input_cp_size; t->ds_patch_const_size = a.ret_ds_patch_const_size;
         }
     }
+    if (stm_hit) {
+        snprintf(g_last_entry, sizeof g_last_entry, "%s", name);
+        if (o->name_out && o->name_cap) snprintf(o->name_out, o->name_cap, "%s", name);
+        *lib_out = stm_lib;
+        free(buf);
+        return stm_fn;
+    }
     obj_handle_t fn = 0, err = 0, lib = 0;
     UINT64 share_k0, share_k1;
     mad_libshare_key(buf, (SIZE_T)a.ret_len, name, &share_k0, &share_k1);
@@ -18667,6 +18842,7 @@ again:
     if (!(o && o->lib_only) && mad_libshare_find(share_k0, share_k1, &lib, &fn)) {   /* an identical library already exists */
         snprintf(g_last_entry, sizeof g_last_entry, "%s", name);
         if (o && o->name_out && o->name_cap) snprintf(o->name_out, o->name_cap, "%s", name);   /* ml927b */
+        if (stm && !switched) mad_stm_add(&a, stm_k, share_k0, share_k1, o->lz);
         *lib_out = lib;
         free(buf);
         return fn;
@@ -18723,6 +18899,7 @@ again:
         }
     }
     if (!(o && o->lz)) mad_libshare_add(share_k0, share_k1, lib, fn);   /* madeira-bcd pso-lazy-libs: the table would keep it */
+    if (stm && !switched) mad_stm_add(&a, stm_k, share_k0, share_k1, o->lz);
     *lib_out = lib;
     free(buf);
     return fn;
@@ -19413,7 +19590,7 @@ static HRESULT device_CreateGraphicsPipelineState_impl(ID3D12Device *This,
         p->vs_fn = mad_convert_stage_opts(d, rs, desc->VS.pShaderBytecode, desc->VS.BytecodeLength, NULL, &p->vs_lib, "VS",
                                      vsin, 32, &nvsin, NULL, locs, &nl, &ov2);
         free(LV);
-        if (p->vs_fn) {
+        if (p->vs_fn || lzv.bare) {
             snprintf(p->vs_name, sizeof p->vs_name, "%s", vsentry[0] ? vsentry : g_last_entry);
             p->backend = air_vs.backend;
             if (air_vs.backend == MADEIRA_IR_BACKEND_AIRCONV) {   /* ml1011 */
@@ -19496,7 +19673,7 @@ static HRESULT device_CreateGraphicsPipelineState_impl(ID3D12Device *This,
             nl = 0;
             p->ps_fn = mad_convert_stage_opts(d, rs, desc->PS.pShaderBytecode, desc->PS.BytecodeLength, NULL, &p->ps_lib, "PS",
                                               NULL, 0, NULL, NULL, locs, &nl, &op);
-            if (p->ps_fn) {
+            if (p->ps_fn || lzp.bare) {
                 if (air_ps.backend == MADEIRA_IR_BACKEND_AIRCONV) {   /* ml1011 */
                     p->ps_cb_bind = air_ps.cb_bind; p->ps_arg_bind = air_ps.arg_bind;
                     p->ps_arg_qwords = air_ps.arg_qwords; p->ps_nair = 0;
@@ -19534,7 +19711,7 @@ static HRESULT device_CreateGraphicsPipelineState_impl(ID3D12Device *This,
         mad_dxil_dump_one("gs", en, desc->GS.pShaderBytecode, desc->GS.BytecodeLength);
         mad_dxil_dump_one("ps", en, desc->PS.pShaderBytecode, desc->PS.BytecodeLength);
     }
-    if (!p->vs_fn || (desc->PS.pShaderBytecode && !p->ps_fn)) {
+    if (!(p->vs_fn || lzv.bare) || (desc->PS.pShaderBytecode && !(p->ps_fn || lzp.bare))) {
         /* madeira-bcd pso-placeholder (madeira.cfg or the game's own file, off by
          * default): the ml1138 placeholder rule for a vertex or pixel stage the
          * converter refused -- the pipeline exists, has no Metal pipeline, and its
@@ -19545,7 +19722,7 @@ static HRESULT device_CreateGraphicsPipelineState_impl(ID3D12Device *This,
             LONG n = InterlockedIncrement(&g_pso_placeholders);
             if (n <= 16 || !(n % 500))
                 d3d12_log("[madeira-d3d12] pso-placeholder: the %s stage did not convert; returning a placeholder "
-                          "pipeline whose draws are skipped (%ld so far)\n", !p->vs_fn ? "vertex" : "pixel", (long)n);
+                          "pipeline whose draws are skipped (%ld so far)\n", !(p->vs_fn || lzv.bare) ? "vertex" : "pixel", (long)n);
             hr = pso_QI((ID3D12PipelineState *)p, riid, out);
             pso_Release((ID3D12PipelineState *)p);
             return hr;
@@ -19811,11 +19988,12 @@ static HRESULT device_CreateGraphicsPipelineState_impl(ID3D12Device *This,
         said_pso++;
         d3d12_log("[madeira-d3d12] pipeline: %u targets (fmt %u), depth fmt %u, %u input elements%s, %s\n",
                   desc->NumRenderTargets, (unsigned)desc->RTVFormats[0], (unsigned)desc->DSVFormat,
-                  desc->InputLayout.NumElements, has_vd ? " (vertex descriptor)" : "", p->ps_fn ? "VS+PS" : "VS only");
+                  desc->InputLayout.NumElements, has_vd ? " (vertex descriptor)" : "", p->ps_fn || lzp.bare ? "VS+PS" : "VS only");
     }
     /* madeira-bcd pso-lazy-libs: built at its first draw, so its libraries can go
      * until then (pso-warm, above, holds its own references to the functions) */
-    if (lz_on && p->lazy && !p->rps && mad_lzlib_can_drop(p, &lzv, &lzp)) mad_lzlib_drop(p, &lzv, &lzp);
+    if (lz_on && p->lazy && !p->rps && (mad_lzlib_can_drop(p, &lzv, &lzp) || !mad_lzlib_fill(p, &lzv, &lzp)))
+        mad_lzlib_drop(p, &lzv, &lzp);
     hr = pso_QI((ID3D12PipelineState *)p, riid, out);
     pso_Release((ID3D12PipelineState *)p);
     return hr;
@@ -19951,10 +20129,10 @@ static HRESULT device_CreateComputePipelineState_impl(ID3D12Device *This,
         snprintf(p->vs_name, sizeof p->vs_name, "%s", entry[0] ? entry : g_last_entry);   /* ml880 */
         /* ml1008: the reflected top-level layout is the DXIL converter's, and
          * means nothing to the DXBC backend, which reports its own tables. */
-        if (p->vs_fn && air.backend != MADEIRA_IR_BACKEND_AIRCONV)
+        if ((p->vs_fn || lzc.bare) && air.backend != MADEIRA_IR_BACKEND_AIRCONV)
             mad_apply_reflected_layout(p, (struct mad_rootsig *)desc->pRootSignature, locs, nl, "CS");
     }
-    if (!p->vs_fn) {
+    if (!p->vs_fn && !lzc.bare) {
         /* ml1139: a compute shader the converter refuses becomes a PLACEHOLDER
          * pipeline (its dispatches are skipped and counted), not E_FAIL. UE5 treats
          * a failed CreateComputePipelineState as fatal (PipelineStateCache.cpp:437),
