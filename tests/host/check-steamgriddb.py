@@ -188,6 +188,7 @@ enum SteamRuntimeFiles { static let relativeRoot = "Program Files (x86)/Steam" }
 enum ExternalDrives { static var steamLibraries: [String] { [] } }
 enum AmazonInstall { static func tag(_ id: String) -> String { id } }
 enum ExternalSteamLibraries { static func add(paths: [String], to existing: Data?) throws -> Data { Data() } }
+enum GodotStart { static func arguments(_ own: String, folder: URL, program: String, line: (String) -> String?) -> String? { nil } }
 func winios_display_mode_changed(_ w: Int32, _ h: Int32) {}
 func madeira_set_vsync_locked(_ mode: Int32) {}
 enum ProMotionIntent {

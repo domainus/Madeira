@@ -678,7 +678,9 @@ check('__attribute__((weak)) int madeira_dxmt_has_40_cap(void) {\n    return 0;'
 check('didReceiveMemoryWarningNotification' in fps and 'private var memoryPill' in fps
       and fps.count('memoryPill\n                    thermalPill') == 2,
       'the overlay warns that iOS may end Madeira: a LOW MEM pill from 384 MB of headroom or after an iOS memory warning')
-check('LibraryView(play: { launchLibraryEntry($0) }' in content, 'ContentView shows the library when it is the chosen interface')
+# (memory-plus-notice) Play goes through playFromLibrary, which starts the game or holds it for the notice.
+check('LibraryView(play: { playFromLibrary($0) }' in content
+      and 'memoryPlusHeld = entry } else { launchLibraryEntry(entry) }' in content, 'ContentView shows the library when it is the chosen interface')
 check('runWineFullSequence(profile: entry)' in content and 'profile.applyEnvironment()' in content,
       'library launches use the shared launch path with the profile applied')
 check('Button("Use New Interface")' in content, 'the developer interface can switch back to the library')
@@ -767,7 +769,8 @@ check('programExtensions: Set<String> = ["exe", "bat", "cmd"]' in model
       'the executable picker and the launch check accept .bat and .cmd')
 check('GameSurfaceLayout.rect(' in content and 'GameSurfaceLayout.map(' in content and 'effectiveDisplayMode()' in content
       and '* 1024 / r.width' not in content, 'the game view lays out and maps touches through GameSurfaceLayout')
-check('if touchPointerMode { touchModeBegan(touches); return }' in content, 'the game view handles the Touch pointer mode')
+check('if touchPointerMode { HardwareInput.shared.setTouchCursor(false); touchModeBegan(touches); return }' in content,
+      'the game view handles the Touch pointer mode')
 check('TouchControlsModel.diameter(control)' in content and 'library.opacity' in content,
       "touch controls follow the session's size and opacity")
 # The Opacity slider: on iOS 26 a button's own .opacity inside the GlassEffectContainer
@@ -802,11 +805,11 @@ for who in ('name: "Will Faust", handle: "willfaust"', 'name: "Nick", handle: "1
     check('MadeiraCredit(' + who in credits, 'Settings credits: ' + who)
 # (credits-page-2) The first five, in this order; BCD has no link because its GitHub account is gone.
 top = [('Will Faust', 'willfaust'), ('Nick', '125hz'), ('camhawk', 'camhoc'), ('BCD', ''), ('BOR1NG', 'aaf2tbz')]
-readme_credits = (root / 'README.md').read_text().split('\n## Credits\n', 1)[1]
+full_credits = (root / 'CREDITS.md').read_text()
 check(re.findall(r'MadeiraCredit\(name: "([^"]+)",(?: handle: "([^"]+)",)? role: "', credits)[:5] == top,
       'Settings credits: Will Faust, Nick, camhawk, BCD, BOR1NG come first')
-check(re.findall(r'^- \*\*([^*]+)\*\*(?: \(\[@([^]]+)\])?', readme_credits, re.M)[:5] == top,
-      'README credits: the same first five')
+check(re.findall(r'^- \*\*([^*]+)\*\*(?: \(\[@([^]]+)\])?', full_credits, re.M)[:5] == top,
+      'CREDITS.md: the same first five')
 check('https://github.com/\\(handle)' in block(lib, 'struct MadeiraCredit: View'),
       'a credit links the GitHub account')
 check('complete application folders' not in lib and 'Section("Library")' not in settings_pages,
