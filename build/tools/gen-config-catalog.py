@@ -1088,6 +1088,15 @@ OVERLAY = {
                         "Launcher 132 MB, Social Club 68 MB through a whole RDR2 session). Larger uploads still get a "
                         "block of their own; each named program logs one [small-rings] line. Unset or 0 (default): "
                         "32 MB, as before. Set it in the game's own file; read when the program starts."},
+    # DXMT's dynamic buffers read it (dxmt, build/dxmt-patches/0004-dynamic-rename-no-walk.patch).
+    "env.MADEIRA_DYN_BISECT": {"category": "Direct3D 9/10/11 (DXMT)",
+                "title": "Direct3D: rename a dynamic buffer without walking its old copies",
+                "kind": "bool", "default": "1", "sources": ["build/dxmt-patches/0004-dynamic-rename-no-walk.patch"],
+                "note": "On by default. Each time a game replaces the contents of a buffer, DXMT takes a copy the GPU has "
+                        "finished with and frees the surplus. It now finds that surplus by bisection instead of looking "
+                        "at every copy kept, which took milliseconds a frame in games that update one constant buffer "
+                        "for every draw (Dark Souls III). The copies kept, reused and freed are the same. "
+                        "0: look at every copy, as before. Read when the program starts."},
     # DXMT's Direct3D 9 index buffers read it (dxmt, build/dxmt-patches/0001-d3d9-index-range-per-draw.patch).
     "env.MADEIRA_D3D9_INDEX_RANGE": {"category": "Direct3D 9/10/11 (DXMT)",
                 "title": "Direct3D 9: upload only the index bytes a draw reads",
