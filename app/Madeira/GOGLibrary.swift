@@ -94,6 +94,8 @@ struct GOGInstalledGame: Codable, Sendable {
     @Published private(set) var downloads: [String: Download] = [:]
     private var queue: [String] = []
     private var active: (id: String, task: Task<Void, Never>)?
+    /// Files being deleted after a cancel; the game's next download waits for them.
+    private var cleanups: [String: Task<Void, Never>] = [:]
     private var inSession = false
     private var resumeAfterSession = Set<String>()
     private var resumeAfterBackground = Set<String>()
@@ -392,15 +394,22 @@ struct GOGInstalledGame: Codable, Sendable {
     }
 
     /// Stops a download. A first install also loses its partial files; an update
-    /// or a repair is only stopped.
+    /// or a repair loses only its unfinished file.
     func cancel(_ id: String) {
         let running = active?.id == id ? active?.task : nil
         let firstInstall = installed[id] == nil
         pause(id)
         downloads[id] = nil
+        if let record = installed[id] {
+            let folder = Self.drive.appendingPathComponent(record.folder, isDirectory: true)
+            cleanups[id] = Task.detached(priority: .utility) {
+                await running?.value
+                GOGDownloader.removeUnfinishedFiles(in: folder)
+            }
+        }
         guard firstInstall else { return }
         let folderFile = Self.journalURL(id).deletingPathExtension().appendingPathExtension("folder")
-        Task {
+        cleanups[id] = Task {
             await running?.value
             // The folder the download chose, recorded when it started.
             if let folder = try? String(contentsOf: folderFile, encoding: .utf8), !folder.isEmpty,
@@ -416,13 +425,15 @@ struct GOGInstalledGame: Codable, Sendable {
     /// Deletes the game's files and its library entry (its per-game settings).
     func uninstall(_ id: String) {
         guard let record = installed[id], !inSession else { return }
+        let running = active?.id == id ? active?.task : nil
         pause(id); downloads[id] = nil
         installed[id] = nil
         writeInstalled()
         LibraryModel.shared.removeGOG(productID: id)
         let folder = Self.drive.appendingPathComponent(record.folder, isDirectory: true)
         let files = Self.filesURL(id), journal = Self.journalURL(id)
-        Task.detached(priority: .utility) {
+        cleanups[id] = Task.detached(priority: .utility) {
+            await running?.value
             try? FileManager.default.removeItem(at: folder)
             try? FileManager.default.removeItem(at: files)
             try? FileManager.default.removeItem(at: journal)
@@ -436,6 +447,7 @@ struct GOGInstalledGame: Codable, Sendable {
         downloads[id]?.state = .active
         let task = Task { @MainActor [weak self] in
             guard let self else { return }
+            await self.cleanups.removeValue(forKey: id)?.value
             await self.run(id)
         }
         active = (id, task)
