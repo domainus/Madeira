@@ -10454,8 +10454,9 @@ struct ios_wow_window
     void      *teb_block;
     void     **next_free_teb;   /* same type as the session-wide next_free_teb */
     int        teb_block_pos;
-    unsigned   wine_mono;       /* ml1279: libmono-2.0-x86.dll was mapped in this window, so its
-                                   RWX memory is plain read/write from then on */
+    unsigned   rwx_plain;       /* ml1279: a Mono runtime DLL was mapped in this window, so its
+                                   RWX memory is plain read/write from then on. Says nothing
+                                   about SMC detection: FEX decides that by itself */
     unsigned   force_exec;      /* ml1354: this process turned DEP off (ProcessExecuteFlags) */
     unsigned   exec_flags_set;  /* ml1354: exec_flags below holds this process's ProcessExecuteFlags */
     ULONG      exec_flags;
@@ -12198,7 +12199,7 @@ static NTSTATUS ios_wow_window_reserve_once(void)
     slot->teb_block     = NULL;
     slot->next_free_teb = NULL;
     slot->teb_block_pos = 0;
-    slot->wine_mono     = 0;
+    slot->rwx_plain     = 0;
     slot->leaked        = 0;
     slot->dead          = 0;
     slot->dead_peb      = NULL;
@@ -18270,10 +18271,15 @@ static int ios_guest_anon_rwx_view_ok( const struct file_view *view )
  * Same exclusions as below (EC_CODE requests, the pool, existing aliases, images, file
  * mappings), but no size heuristic and no ARM64EC view requirement.
  *
- * ml1282: automatic per window. It turns on in a window when Wine Mono's runtime
- * (libmono-2.0-x86.dll, loaded by mscoree) is mapped there -- verified on Terraria; a
- * Unity game loads its own mono-2.0-bdwgc.dll and is not matched. MADEIRA_WOW_RWX_PLAIN=0
- * never turns it on, =1 turns it on for every 32-bit window. */
+ * ml1282: automatic per window. It turns on in a window when a Mono runtime is mapped there
+ * (ios_mono_runtime_name): Wine Mono's, verified on Terraria, or a Unity game's own, verified
+ * on The Escapists 2 with MADEIRA_WOW_RWX_PLAIN=1. MADEIRA_WOW_RWX_PLAIN=0 never turns it on,
+ * =1 turns it on for every 32-bit window.
+ *
+ * The deadlock that keeps 64-bit Mono's code chunks aliased (above) is not possible here: the
+ * ARM64EC module performs a trapped atomic itself while it holds ThreadCreationMutex, so a
+ * second trap on the same thread waits for itself. The WOW64 module drops the mutex and lets
+ * the guest's instruction run again. */
 static int ios_wow_rwx_plain_mode(void)
 {
     static int cached = -2;
@@ -18285,7 +18291,7 @@ static int ios_wow_rwx_plain_mode(void)
                  s ? s : "(unset)",
                  cached == 1 ? "plain read/write in every 32-bit window" :
                  cached == 0 ? "pool-aliased (stores emulated)" :
-                               "plain read/write in a window once Wine Mono is mapped there" );
+                               "plain read/write in a window once a Mono runtime is mapped there" );
     }
     return cached;
 }
@@ -18299,43 +18305,67 @@ static struct ios_wow_window *ios_wow_rwx_plain_window( const void *addr )
 
     if (!mode) return NULL;
     if (!(w = ios_wow_live_slot_for_addr( addr ))) return NULL;
-    if (mode == 1 || __atomic_load_n( &w->wine_mono, __ATOMIC_ACQUIRE )) return w;
+    if (mode == 1 || __atomic_load_n( &w->rwx_plain, __ATOMIC_ACQUIRE )) return w;
     return NULL;
 }
 
-/* Called for every image mapping: notice Wine Mono's 32-bit runtime. */
+/* The Mono runtime an image path names, or NULL. The last path component must match whole: Unity
+ * keeps its runtime in a sub-folder (Game_Data/Mono/EmbedRuntime). mono.dll is old Unity's, and
+ * any other program's that embeds Mono 2: the same JIT. */
+static const char *ios_mono_runtime_name( const UNICODE_STRING *nt_name )
+{
+    static const struct { const char *dll, *label; } runtimes[] =
+    {
+        { "libmono-2.0-x86.dll", "Wine Mono (libmono-2.0-x86.dll)" },
+        { "mono-2.0-bdwgc.dll",  "Unity Mono (mono-2.0-bdwgc.dll)" },
+        { "mono.dll",            "Unity/embedded Mono (mono.dll)" },
+    };
+    size_t len, n, r, i;
+
+    if (!nt_name || !nt_name->Buffer) return NULL;
+    len = nt_name->Length / sizeof(WCHAR);
+    for (r = 0; r < ARRAY_SIZE( runtimes ); r++)
+    {
+        const WCHAR *name;
+
+        n = strlen( runtimes[r].dll );
+        if (len < n) continue;
+        name = nt_name->Buffer + len - n;
+        if (len > n && name[-1] != '\\' && name[-1] != '/') continue;
+        for (i = 0; i < n; i++)
+        {
+            WCHAR c = name[i];
+            if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+            if (c != (unsigned char)runtimes[r].dll[i]) break;
+        }
+        if (i == n) return runtimes[r].label;
+    }
+    return NULL;
+}
+
+/* Called for every image mapping, before the image can run: notice a 32-bit Mono runtime. */
 static void ios_wow_note_image( const void *base, const UNICODE_STRING *nt_name )
 {
-    static const WCHAR libmono[] = {'l','i','b','m','o','n','o','-','2','.','0','-','x','8','6','.','d','l','l'};
-    const size_t n = ARRAY_SIZE( libmono );
+    const char *runtime = ios_mono_runtime_name( nt_name );
     struct ios_wow_window *w;
-    const WCHAR *name;
-    size_t len, i;
 
-    if (!nt_name || !nt_name->Buffer) return;
-    len = nt_name->Length / sizeof(WCHAR);
-    if (len < n) return;
-    name = nt_name->Buffer + len - n;
-    if (len > n && name[-1] != '\\' && name[-1] != '/') return;
-    for (i = 0; i < n; i++)
-    {
-        WCHAR c = name[i];
-        if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
-        if (c != libmono[i]) return;
-    }
-    if (!(w = ios_wow_live_slot_for_addr( base ))) return;
-    if (__atomic_exchange_n( &w->wine_mono, 1, __ATOMIC_ACQ_REL )) return;
-    dprintf( 2, "[wow-rwx] ml1282 Wine Mono mapped at %p in window B=%p: its RWX memory is %s\n",
-             base, (void *)w->base,
+    if (!runtime || !(w = ios_wow_live_slot_for_addr( base ))) return;
+    if (__atomic_exchange_n( &w->rwx_plain, 1, __ATOMIC_ACQ_REL )) return;
+    dprintf( 2, "[wow-rwx] ml1282 %s mapped at %p in window B=%p: its RWX memory is %s\n",
+             runtime, base, (void *)w->base,
              ios_wow_rwx_plain_mode() ? "plain read/write from now on"
                                       : "still pool-aliased (MADEIRA_WOW_RWX_PLAIN=0)" );
 }
 
+/* A view with any page already behind a pool alias (made before the runtime was mapped) stays on
+ * the pool path whole: plain protection on an aliased page would split it from its RW alias. */
 static int ios_wow_rwx_view_ok( const struct file_view *view )
 {
+    extern int ios_jit_anon_alias_overlaps( void *, size_t, uintptr_t *, uintptr_t * );
+
     if (!is_view_valloc( view )) return 0;
     if (view->protect & (SEC_IMAGE | VPROT_ARM64EC | VPROT_SYSTEM)) return 0;
-    return 1;
+    return !ios_jit_anon_alias_overlaps( view->base, view->size, NULL, NULL );
 }
 
 /* The range is host-page rounded (16 KB) and can run past the end of a guest
