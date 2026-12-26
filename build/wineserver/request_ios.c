@@ -447,13 +447,15 @@ static void ios_req_census( struct thread *thread, enum request req )
         memset( hh, 0, sizeof(hh) );
         fprintf( stderr, "[srv-req] ml1055 last 200000 requests in %.1f s:%s\n",
                  (t1.tv_sec - t0.tv_sec) + (t1.tv_nsec - t0.tv_nsec) / 1e9, line );
-        if (cursor_flags[0] + cursor_flags[1] + cursor_flags[2] + cursor_flags[3] + cursor_flags[4])
+        extern unsigned long ios_clip_repeats_skipped, ios_clip_client_repeats;
+        unsigned long clip_client = __atomic_load_n( &ios_clip_client_repeats, __ATOMIC_RELAXED );
+        if (cursor_flags[0] + cursor_flags[1] + cursor_flags[2] + cursor_flags[3] + cursor_flags[4] || clip_client)
         {
-            extern unsigned long ios_clip_repeats_skipped;
             fprintf( stderr, "[srv-req] set_cursor by flag: handle=%lu count=%lu pos=%lu clip=%lu noclip=%lu "
-                     "fsclip=%lu; unchanged ClipCursor notifications skipped so far: %lu\n",
+                     "fsclip=%lu; unchanged ClipCursor notifications skipped so far: %lu; "
+                     "repeated ClipCursor calls answered without the server so far: %lu\n",
                      cursor_flags[0], cursor_flags[1], cursor_flags[2], cursor_flags[3], cursor_flags[4],
-                     cursor_flags[5], ios_clip_repeats_skipped );
+                     cursor_flags[5], ios_clip_repeats_skipped, clip_client );
             memset( cursor_flags, 0, sizeof(cursor_flags) );
         }
         if (sel_shape[0] + sel_shape[1] + sel_shape[2] + sel_shape[3] + sel_shape[4] + sel_shape[5] + sel_shape[6])

@@ -1002,6 +1002,14 @@ OVERLAY = {
                         "opened file or descriptor sent, each a formatted write to the log file on the server thread) "
                         "are written for their first 64 and then every 1000th; a failed send is always written. 1: "
                         "every line, as before. Read at each launch."},
+    # A repeated ClipCursor answered by win32u (build/madeira_clip_shm.h).
+    "env.MADEIRA_CLIP_CLIENT": {"category": "Wine server", "title": "Answer a repeated ClipCursor without the server",
+                "kind": "bool", "default": "1",
+                "sources": ["build/wineserver/queue_ios.c", "build/win32u-unix/input_ios.c"],
+                "note": "On (default): a game that asks for the same cursor rectangle again and again gets its answer "
+                        "from shared memory while that rectangle, the monitors and the cursor inside it are unchanged. "
+                        "0, or env.MADEIRA_CLIP_NOTIFY_ALWAYS = 1: every call goes to the Wine server, as before. "
+                        "Read once per app run."},
     # madeira-bcd: WM_TIMER not starved by WM_PAINT (build/wineserver/queue_ios.c).
     "env.MADEIRA_TIMER_FAIRNESS": {"category": "Wine server", "title": "Timers run while a window keeps repainting",
                 "kind": "bool", "default": "1", "sources": ["build/wineserver/queue_ios.c"],
