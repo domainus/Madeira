@@ -1340,7 +1340,8 @@ static DECLSPEC_NORETURN void pthread_exit_wrapper( int status )
          * that long. Last, so that a waiter it wakes does not run while this thread is still cleaning up. */
         {
             extern void ios_wineserver_ring( unsigned int tid );   /* wineserver fd_ios.c */
-            ios_wineserver_ring( HandleToULong( NtCurrentTeb()->ClientId.UniqueThread ) );
+            extern BOOL ios_srv_more_rings(void);   /* server_ios.c, MADEIRA_SRV_MORE_RINGS */
+            if (ios_srv_more_rings()) ios_wineserver_ring( HandleToULong( NtCurrentTeb()->ClientId.UniqueThread ) );
         }
     }
     pthread_exit( UIntToPtr(status) );

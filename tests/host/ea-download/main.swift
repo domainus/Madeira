@@ -8,7 +8,6 @@ import Foundation
 
 enum EAAPI { static let userAgent = "Madeira host check" }
 enum EALog { static func event(_ message: String) { print(message) } }
-enum MadeiraConfig { static func flag(_ key: String, fallback: Bool = true) -> Bool { fallback } }
 
 let args = CommandLine.arguments
 let url = URL(string: args[2])!

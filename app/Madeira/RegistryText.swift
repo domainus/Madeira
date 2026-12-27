@@ -14,8 +14,10 @@ enum RegistryText {
     ///
     /// The file is read, not mapped: wineserver truncates a linked system.reg in place, which
     /// would fault a mapping.
+    /// env.MADEIRA_REG_SECTIONS = 0: the whole file, as the parsers got it before.
     static func sections(of file: URL, startingWith headers: [String]) -> String? {
         guard let data = try? Data(contentsOf: file), var text = String(data: data, encoding: .utf8) else { return nil }
+        guard MadeiraConfig.flag("MADEIRA_REG_SECTIONS", fallback: true) else { return text }
         // Case is folded for ASCII only, so a header is compared up to its first other byte. The
         // caller's parser checks the whole header again.
         let wanted = headers.map { String(decoding: $0.utf8.prefix { $0 < 0x80 }, as: UTF8.self).lowercased() }

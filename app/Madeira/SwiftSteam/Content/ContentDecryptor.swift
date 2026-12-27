@@ -183,6 +183,9 @@ struct ContentDecryptor {
         return output
     }
 
+    /// env.MADEIRA_STEAM_ZSTD_LIB = 0: the slower educational decoder, as before.
+    private static let zstdLibrary = MadeiraConfig.flag("MADEIRA_STEAM_ZSTD_LIB")
+
     /// "VSZa" container: 'VSZa' + crc32(4) | zstd frame | crc32(4) + size(4) +
     /// 'zsv' footer (15 bytes).
     private static func decompressVZstd(_ data: Data, expectedSize: Int) throws -> Data {
@@ -197,8 +200,9 @@ struct ContentDecryptor {
         var output = Data(count: capacity)
         let produced = zstdData.withUnsafeBytes { inPtr in
             output.withUnsafeMutableBytes { outPtr in
-                zstd_safe_decompress(outPtr.baseAddress!, capacity,
-                                     inPtr.baseAddress!, zstdData.count)
+                zstdLibrary
+                    ? zstd_safe_decompress(outPtr.baseAddress!, capacity, inPtr.baseAddress!, zstdData.count)
+                    : zstd_edu_safe_decompress(outPtr.baseAddress!, capacity, inPtr.baseAddress!, zstdData.count)
             }
         }
         // The shim returns (size_t)-1 on error, which Swift imports as -1.

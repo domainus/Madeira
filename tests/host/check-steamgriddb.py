@@ -203,7 +203,7 @@ enum ResolutionChoices {
     static let defaultValue = "1280x720"
     static var globalValue: String? { nil }
     static func effective(_ value: String) -> String { value }
-    static func atLeastWidescreen(_ value: String) -> String { value }
+    static func atLeastWidescreen(_ value: String, minLines: Int = 0) -> String { value }
     static func resolve(_ value: String, view: CGSize = .zero) -> String { value }
     static func parse(_ value: String) -> (Int, Int)? { (1280, 720) }
     static func isValid(_ value: String) -> Bool { true }
@@ -225,6 +225,7 @@ struct ControlAction: Codable, Equatable {}
 enum GamepadInput { static let keyboardMouseAvailable = true }
 struct PadAssistSettings: Codable, Equatable {}
 enum ScreenEffects { static func atLaunch(_ gameLines: [String: String]) {} }
+enum LosslessScaling { static func atLaunch(_ gameLines: [String: String], linux: Bool) {} }
 enum VideoFrames { static func atLaunch(_ gameLines: [String: String]) {} }
 enum GraphicsPresets { static func atLaunch(entry: LibraryEntry) {} }
 '''

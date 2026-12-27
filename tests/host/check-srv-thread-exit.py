@@ -44,7 +44,7 @@ server = ''.join(function(req, head) for head in (
     'void write_reply( struct thread *thread )',
     'int ios_doorbell_poll_thread( unsigned int tid )',
     'void read_request( struct thread *thread )'))
-client = function(ntdll, 'static DECLSPEC_NORETURN void pthread_exit_wrapper( int status )')
+client = function((root / 'build/ntdll-unix/server_ios.c').read_text(), 'BOOL ios_srv_more_rings(void)') + function(ntdll, 'static DECLSPEC_NORETURN void pthread_exit_wrapper( int status )')
 
 harness = r'''
 #include <errno.h>
@@ -62,6 +62,11 @@ harness = r'''
 
 /* ---- the wake: a counted semaphore ---- */
 typedef int semaphore_t;
+typedef unsigned int mach_port_t;
+#define IOS_IOSTUCK_TIDS 1024
+static struct { unsigned int calls, fails; int ret, err; unsigned long long t_ns; } ios_iostuck_rd[IOS_IOSTUCK_TIDS];
+struct thread;
+static void ios_iostuck_note( struct thread *t, int ret, int err ) { (void)t; (void)ret; (void)err; }
 static semaphore_t ios_srv_wake_sem = 1;
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;   /* the semaphore and the dead count */
 static pthread_cond_t sem_ready = PTHREAD_COND_INITIALIZER, died = PTHREAD_COND_INITIALIZER;
@@ -105,10 +110,6 @@ static struct thread *get_thread_from_id( unsigned int id )
     for (i = 0; i < THREADS; i++) if (threads[i].id == id) return &threads[i];
     return NULL;
 }
-static void kill_thread( struct thread *thread, int violent );
-#define IOS_IOSTUCK_TIDS 4096
-static struct { unsigned int calls; } ios_iostuck_rd[IOS_IOSTUCK_TIDS];
-static void ios_iostuck_note( struct thread *t, ssize_t r, int e ) { (void)t; (void)r; (void)e; }
 static void kill_thread( struct thread *thread, int violent )
 {
     (void)violent;
@@ -181,14 +182,15 @@ struct fake_teb
 };
 static __thread struct thread_data tdata;
 static __thread struct fake_teb teb, *teb_ptr;
+typedef int BOOL;
+static struct thread_data *get_thread_data(void) { return &tdata; }
 static struct thread_data *ntdll_get_thread_data(void) { return &tdata; }
-#define get_thread_data() ntdll_get_thread_data()
 static struct fake_teb *NtCurrentTeb(void) { return teb_ptr; }
 pthread_key_t ios_teb_tls_key;
 static __thread unsigned int gone, qos_gone;
 void ios_thread_died( unsigned tid ) { gone = tid; }
-void ios_thread_qos_exit( unsigned tid ) { qos_gone = tid; }
 void ios_alert_waiter_thread_exit( void *tid ) { (void)tid; }
+void ios_thread_qos_exit( unsigned tid ) { qos_gone = tid; }
 unsigned int (*ios_hold_release_lookup(void *peb))(void *, unsigned long long *, unsigned int *, unsigned int *)
 {
     (void)peb;
@@ -326,15 +328,16 @@ static void gate_wait( struct gate *g )
 '''
 harness = harness.replace('static pthread_barrier_t_ *gate;', gates.strip('\n') + '\nstatic struct gate *gate;')
 
-# The loop peeks at each bell word before taking it atomically. willfaust/main already
-# uses __atomic_load_n; if a plain read is present, lift it for TSan.
+# The loop peeks at each bell word with a plain read before it takes it atomically. A bit it misses is
+# seen on the next pass; every request rings the same way. Atomic for TSan, so that it reports the rest.
 peek = 'if (!ios_srv_bell[w]) continue;'
+assert harness.count(peek) + harness.count('if (!__atomic_load_n( &ios_srv_bell[w], __ATOMIC_ACQUIRE )) continue;') == 1
 
 
 def run(tmp, sanitizer):
     exe = Path(tmp) / sanitizer[:4]
     c = exe.with_suffix('.c')
-    c.write_text(harness if sanitizer != 'thread' or peek not in harness else harness.replace(
+    c.write_text(harness if sanitizer != 'thread' else harness.replace(
         peek, 'if (!__atomic_load_n( &ios_srv_bell[w], __ATOMIC_RELAXED )) continue;'))
     subprocess.run([os.environ.get('CC', 'cc'), '-O2', '-g', '-pthread', '-std=gnu11', '-Wall',
                     '-Wno-unused-function', '-Wno-sign-compare', f'-fsanitize={sanitizer}',

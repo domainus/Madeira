@@ -77,17 +77,15 @@ struct mad_cmd { int kind; union { ''' + barrier + r''' } u; };
 struct mad_list { struct mad_cmd cmds[64]; UINT ncmds; };
 struct mad_exec { int mode; obj_handle_t cenc, benc, renc; int fence_needed, wr_all, f6_sync_needed, f6_enc_synced; unsigned nwr; struct mad_resource *wr[4]; unsigned nic; };
 static LONG g_barriers, g_barrier_seen, g_f6_rar_passed, g_f6_kept_open, g_barrier_renc_closed, g_f6_rclose;
-static volatile LONG g_cs_concurrent = 0;
 static int g_barrier_render = -1, g_f6_compute_open = -1, cfg_compute_open = 1, ended;
 #define InterlockedIncrement(p) (++*(p))
-#define InterlockedCompareExchange(p, v, cmp) (*(p))
 #define d3d12_log(...) ((void)0)
 static long long mad_cfg_int_pe(const char *k, long long d) { return strcmp(k, "compute-open") ? d : cfg_compute_open; }
 static struct mad_cmd *mad_list_push(struct mad_list *l, int kind) { struct mad_cmd *c = &l->cmds[l->ncmds++]; memset(c, 0, sizeof *c); c->kind = kind; return c; }
 static int f6_rar_only(const struct mad_cmd *c) { return 0; }
 static void f7_census_barrier(struct mad_exec *e, const struct mad_cmd *c) { }
+static void exec_bip_mark(struct mad_exec *e, const struct mad_cmd *c) { (void)e; (void)c; }   /* acts on an open pass only */
 static void exec_end(struct mad_exec *e) { ended++; e->cenc = e->benc = e->renc = 0; }
-static void exec_bip_mark(struct mad_exec *e, const struct mad_cmd *c) { (void)e; (void)c; }
 ''' + keeps + record + r'''
 static void replay(struct mad_exec *pe, struct mad_cmd *c)
 {
@@ -221,9 +219,12 @@ with tempfile.TemporaryDirectory(prefix='madeira-barrier-encoder-') as directory
         print(run.stdout, end='')
         check('a barrier ends exactly the encoders it must' + ('' if on == '1' else ' (compute-open = 0: all of them, as before)'), run.returncode == 0)
 
-    calls = re.findall(r'= MTLCommandBuffer_computeCommandEncoder\(e->cb, ([^)]+)\)', src)
-    check(f'every compute encoder of a replay is serial unless cs-concurrent is on ({len(calls)})',
-          len(calls) >= 4 and all(c == 'false' or 'cs_concurrent' in c for c in calls) and 'g_cs_concurrent' in keeps)
+    calls = re.findall(r'= MTLCommandBuffer_computeCommandEncoder\(e->cb, (\w+)\)', src)
+    check(f'every compute encoder of a replay is created serial ({len(calls)})', len(calls) >= 4 and set(calls) == {'false'})
+    # cs-concurrent = 1 makes the encoder in exec_dispatch concurrent; such an encoder must not stay open
+    conc = re.findall(r'= MTLCommandBuffer_computeCommandEncoder\(e->cb, (cs_concurrent > 0[^)]*)\)', src)
+    check('the only concurrent one is cs-concurrent\'s, and its barriers still end it',
+          len(conc) == 1 and 'g_cs_concurrent <= 0' in keeps and src.count('MTLCommandBuffer_computeCommandEncoder(e->cb,') == len(calls) + 1)
     spots = [m.start() for m in re.finditer(r'e->cenc = MTLCommandBuffer_computeCommandEncoder\(e->cb, false\)', src)]
     check('each waits for the fence before anything is encoded into it',
           all(0 < src.find('exec_fence_compute(e, e->cenc, 0);', s) - s < 1100 and 'encodeCommands' not in src[s:src.find('exec_fence_compute(e, e->cenc, 0);', s)] for s in spots))

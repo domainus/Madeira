@@ -167,6 +167,11 @@ account that owns the depot, so ownership is Steam's decision, not Madeira's.
    hand), **Download in <language>**, which runs Repair with the new
    selection (the files of the previous language stay). Log:
    `[steam-depot] selection ... language=<depots>/<record>`.
+   Some copies include certain languages only. When Steam refuses every part of
+   the chosen language and the licenses list none of them, the game's own
+   language becomes one the licenses do list (log:
+   `[steam-language] app=<id> refused=<language> licensed=<language>`), and its
+   page says so. Off: `env.MADEIRA_STEAM_LICENSED_LANGUAGE = 0`.
 2. For each depot: the depot key, the manifest request code, a per-server
    authorization token, then the manifest from a content server (a single-entry
    zip; older depots encrypt the manifest as a whole). File names in a manifest

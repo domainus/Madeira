@@ -2616,8 +2616,8 @@ static void exec_note_write(struct mad_exec *e, struct mad_resource *r) {   /* m
  *    Present blit waits for it too. */
 enum { F6_RENDER, F6_BLIT, F6_COMPUTE };
 static int g_f6_compute_open = -1;
-/* The full chain (fence-chain = 1 and 5) keeps an open compute encoder open at
- * a barrier too (madeira.cfg compute-open = 0 closes it, as before):
+/* madeira.cfg compute-open = 1 (off by default): the full chain (fence-chain = 1
+ * and 5) keeps an open compute encoder open at a barrier too:
  *  - it waited for the device fence when it began, so all earlier work is done;
  *  - its dispatches run one after another (MTLDispatchTypeSerial): each sees
  *    what the ones before it wrote, through any view, indirect arguments
@@ -2625,13 +2625,13 @@ static int g_f6_compute_open = -1;
  *  - a pass, a copy or the list's end closes it and passes the fence on, so
  *    whatever a barrier separates from non-compute work still waits.
  * An aliasing barrier still closes it: the same memory becomes another
- * resource there. So do records ind-count copies when the encoder ends. */
-static volatile LONG g_cs_concurrent = -1;   /* madeira-duo cs-concurrent, see exec_dispatch */
+ * resource there. So do records ind-count copies when the encoder ends, and
+ * cs-concurrent = 1, whose encoders do not order their dispatches. */
 static int g_compute_open = -1;
+static volatile LONG g_cs_concurrent = -1;   /* madeira-duo cs-concurrent, see exec_dispatch */
 static int mad_barrier_keeps_compute(const struct mad_exec *e, const struct mad_cmd *c) {
-    if (g_compute_open < 0) g_compute_open = mad_cfg_int_pe("compute-open", 1) ? 1 : 0;
-    return g_compute_open && e->cenc && (e->mode == 1 || e->mode == 5) && !c->u.barrier.alias && !e->nic
-           && InterlockedCompareExchange(&g_cs_concurrent, 0, 0) <= 0;
+    if (g_compute_open < 0) g_compute_open = mad_cfg_int_pe("compute-open", 0) ? 1 : 0;
+    return g_compute_open && e->cenc && (e->mode == 1 || e->mode == 5) && !c->u.barrier.alias && !e->nic && g_cs_concurrent <= 0;
 }
 union f6_op { struct wmtcmd_render_fence_op r; struct wmtcmd_blit_fence_op b; struct wmtcmd_compute_fence_op c; };
 static obj_handle_t f6_fence(struct mad_queue *q, unsigned idx) {
@@ -7264,7 +7264,7 @@ static int mad_root_buf_len_on(void) {
 
 /* A range's place in a root signature: parameter + 1 in the low 6 bits, the
  * descriptor's index in its table above them. 0 = not known. */
-#define MAD_AIR_AT(param, idx) ((UINT32)(param) + 1u | (UINT32)(idx) << 6)
+#define MAD_AIR_AT(param, idx) (((UINT32)(param) + 1u) | (UINT32)(idx) << 6)
 #define MAD_AIR_AT_STATIC 63u   /* a static sampler: no parameter */
 
 /* Resolve one declaration range against the root signature.
@@ -7369,7 +7369,7 @@ static int mad_air_resolve(struct mad_exec *e, const struct mad_rootsig *rs, con
                 left = r->size - in;
                 desc->gpu_va = root[i];
                 desc->metadata = left > 0xfffffffcull ? 0xfffffffcull : left;
-                return 1;
+                return 1;   /* from stays unset: the length is the buffer's, so such a table is never kept (table-reuse) */
             }
             *direct_va = root[i];
             if (from) { from->at = MAD_AIR_AT(i, 0); from->src = NULL; }
@@ -8396,24 +8396,6 @@ static void mad_skin_present(UINT64 presents) {
               g_skin_full ? "every dispatch logged in the first two" : "only the dispatches that feed such draws are logged");
 }
 
-/* d3d12-small-repairs: root constants read by a DXBC shader go to a slot of the argument ring that only the shader's own
- * tables point to. A draw declares the chunk of those tables, so when the constants started the next chunk nothing kept
- * that one resident. Start the draw's tables in the next chunk when all of its slots don't fit in this one.
- * env.MADEIRA_D3D12_CONST_CHUNK = 0: they may be split, as before; unset or 1: kept together. */
-static void mad_ring_keep_together(struct mad_exec *e, const struct mad_rootsig *rs, UINT arg_qwords, int cb, UINT nair,
-                                   const struct madeira_ir_air_range *airv) {
-    static int on = -1;
-    const unsigned per = MAD_ARG_RING_BYTES / MAD_ARG_SLOT_BYTES;
-    struct mad_list *l = e->l;
-    unsigned k, need = (cb ? 1 : 0) + (unsigned)(((UINT64)arg_qwords * 8 + MAD_ARG_SLOT_BYTES - 1) / MAD_ARG_SLOT_BYTES), consts = 0;
-    if (on < 0) on = !mad_env_is_0("MADEIRA_D3D12_CONST_CHUNK");
-    if (!on) return;
-    for (k = 0; k < rs->nparams; k++) if (rs->params[k].type == MADEIRA_IR_PARAM_CONSTANTS) consts = 1;
-    if (!consts) return;
-    for (k = 0; k < nair; k++) if (airv[k].type == MADEIRA_IR_AIR_CBV) need++;
-    if (need <= per && l->ring_used % per + need > per) l->ring_used += per - l->ring_used % per;
-}
-
 /* TABLE REUSE (madeira.cfg table-reuse, default 1).
  *
  * Every draw, dispatch and ExecuteIndirect record built each DXBC stage's
@@ -8565,6 +8547,24 @@ static int mad_air_view_known(struct mad_device *d, int flat, UINT64 *id, UINT *
     return ok;
 }
 
+/* d3d12-small-repairs: root constants read by a DXBC shader go to a slot of the argument ring that only the shader's own
+ * tables point to. A draw declares the chunk of those tables, so when the constants started the next chunk nothing kept
+ * that one resident. Start the draw's tables in the next chunk when all of its slots don't fit in this one.
+ * env.MADEIRA_D3D12_CONST_CHUNK = 0: they may be split, as before; unset or 1: kept together. */
+static void mad_ring_keep_together(struct mad_exec *e, const struct mad_rootsig *rs, UINT arg_qwords, int cb, UINT nair,
+                                   const struct madeira_ir_air_range *airv) {
+    static int on = -1;
+    const unsigned per = MAD_ARG_RING_BYTES / MAD_ARG_SLOT_BYTES;
+    struct mad_list *l = e->l;
+    unsigned k, need = (cb ? 1 : 0) + (unsigned)(((UINT64)arg_qwords * 8 + MAD_ARG_SLOT_BYTES - 1) / MAD_ARG_SLOT_BYTES), consts = 0;
+    if (on < 0) on = !mad_env_is_0("MADEIRA_D3D12_CONST_CHUNK");
+    if (!on) return;
+    for (k = 0; k < rs->nparams; k++) if (rs->params[k].type == MADEIRA_IR_PARAM_CONSTANTS) consts = 1;
+    if (!consts) return;
+    for (k = 0; k < nair; k++) if (airv[k].type == MADEIRA_IR_AIR_CBV) need++;
+    if (need <= per && l->ring_used % per + need > per) l->ring_used += per - l->ring_used % per;
+}
+
 static int mad_air_build_tables_ex_body(struct mad_exec *e, const struct mad_rootsig *rs, const UINT64 *root,
                                    const UINT32 (*consts)[64], const struct mad_pso *pso,
                                    UINT cb_bind, UINT arg_bind, UINT arg_qwords, UINT nair,
@@ -8586,8 +8586,8 @@ static int mad_air_build_tables_ex_body(struct mad_exec *e, const struct mad_roo
     unsigned chunk[2] = { 0, 0 };   /* the ring chunk each table is in */
 
     *cb_buf = *arg_buf = 0; *cb_off = *arg_off = 0;
-    mad_ring_keep_together(e, rs, (arg_bind == ~0u || (skip & 1)) ? 0 : arg_qwords, cb_bind != ~0u && !(skip & 2), nair, airv);
     for (k = 0; keep && k < 2; k++) if (!(skip >> k & 1)) { keep->table[k].held = 0; keep->table[k].params = 0; keep->table[k].nsrc = 0; }
+    mad_ring_keep_together(e, rs, arg_bind == ~0u ? 0 : arg_qwords, cb_bind != ~0u, nair, airv);
 
     if (cb_bind != ~0u && !(skip & 2)) {
         size_t cbz = 8;   /* ml1130: up to the highest constant-buffer entry this stage has */
@@ -8640,7 +8640,7 @@ static int mad_air_build_tables_ex_body(struct mad_exec *e, const struct mad_roo
                 if (rs->params[i].type == MADEIRA_IR_PARAM_CONSTANTS && (e->l->ring_used - 1) / per != chunk[tk]) whole &= ~(1u << tk);
             }
             if (from.src) { t->src[t->nsrc] = from.src; t->seen[t->nsrc++] = de; }
-            if (rg->flags & MADEIRA_IR_AIR_F_UAV_COUNTER) whole &= ~(1u << tk);
+            if (!from.at || (rg->flags & MADEIRA_IR_AIR_F_UAV_COUNTER)) whole &= ~(1u << tk);   /* no known place: what it depends on is not recorded */
         }
         if (e->sk && e->sk->tab_on) mad_skin_tok(e, rg, &de, direct);   /* madeira-bcd skin-check */
 
@@ -11141,7 +11141,6 @@ static void exec_resolve(struct mad_exec *e, const struct mad_cmd *c) {
     if (dview) NSObject_release(dview);
 }
 
-/* madeira-duo cs-concurrent: g_cs_concurrent declared above mad_barrier_keeps_compute */
 static void exec_dispatch(struct mad_exec *e, const struct mad_cmd *c) {
     struct wmtcmd_compute_setpso c_pso;
     e->wr_all = 1;   /* ml1116: a dispatch writes through UAVs we do not enumerate here */
@@ -17788,8 +17787,8 @@ static HRESULT device_CreateRootSignature_impl(ID3D12Device *This, UINT node,
     r->owner = (struct mad_device *)This;
     r->ranges = total_ranges ? (struct madeira_ir_root_range *)((char *)r + sizeof *r) : NULL;
     r->nparams = nparam;
-    r->root_flags = rsflags;   /* ml-erE056 */
     { static volatile LONG64 uids; r->uid = InterlockedIncrement64(&uids); }
+    r->root_flags = rsflags;   /* ml-erE056 */
     {   /* ml1009: how big real signatures actually are, so the bound above is
          * evidence-based rather than folklore. */
         static UINT32 seen_max;
@@ -19697,6 +19696,16 @@ static int mad_sc_read_file(const UINT64 key[2], unsigned char **blob_out, SIZE_
     CloseHandle(f);
     return ok;
 }
+/* msc-crash-retry and msc-serial: see mad_ir_convert_guarded. */
+static int g_ir_crash_retry = -1, g_ir_serial;
+static int mad_ir_crash_retry_on(void) {
+    if (g_ir_crash_retry < 0) {
+        g_ir_serial = mad_cfg_int_pe("msc-serial", 0) ? 1 : 0;   /* 1: one shader conversion at a time */
+        if (g_ir_serial) d3d12_log("[madeira-d3d12] msc-serial = 1: shaders are converted one at a time\n");
+        g_ir_crash_retry = mad_cfg_int_pe("msc-crash-retry", 1) ? 1 : 0;   /* 0: a crash in the converter is an empty library, as before */
+    }
+    return g_ir_crash_retry;
+}
 /* Fills every output as MadeiraIRConvert would from a stored entry; a sizing
  * call (no out_buf) gets BUFFER_TOO_SMALL with the length. Returns 1 if the
  * entry is valid for this call. */
@@ -19765,7 +19774,9 @@ static int mad_sc_load(struct madeira_ir_convert_args *a, const UINT64 key[2], i
     *fresh = 0;
     if (m && m->blob && m->key[0] == key[0] && m->key[1] == key[1]) { blob = m->blob; size = m->size; from_memo = 1; *fresh = m->fresh; }
     else if (!mad_sc_read_file(key, &blob, &size)) return 0;
-    ok = mad_sc_apply(a, key, blob, size);
+    /* msc-crash-retry: an empty library in a file is a crash that was stored. Not
+     * checked in mad_sc_apply: the stage memo's entries have no library bytes. */
+    ok = (((const struct mad_sc_hdr *)blob)->ret_len || !mad_ir_crash_retry_on()) && mad_sc_apply(a, key, blob, size);
     if (ok && !a->out_buf && m) {   /* a sizing call: the fill call comes next on this thread */
         if (!from_memo) mad_sc_memo_set(m, key, blob, size, 0);
         return 1;
@@ -19846,6 +19857,119 @@ static void mad_sc_save(const struct madeira_ir_convert_args *a, const UINT64 ke
     mad_sc_write_file(key, blob, total);
     free(blob);
 }
+/* msc-crash-retry (madeira.cfg or the game's own file; 0 = off): Apple's shader
+ * converter can crash inside a conversion. The fault handler then ends the unix
+ * call, so the converter's code after it never ran and the request still said
+ * MADEIRA_IR_OK with 0 bytes. Resident Evil Requiem (0.3.17, 2026-12-26 12:55
+ * PM MT: "[syscall-fault-ret] #3 ... llvm::Type::getScalarSizeInBits", then
+ * "PS: the backend rejected the converted library (0 bytes)") got E_FAIL for a
+ * pipeline, stopped with "Fatal D3D error", and the 0-byte result went into the
+ * shader cache, where the next start found it.
+ * A started request is marked; if the mark is still there afterwards the
+ * converter crashed. The shader is then converted once more from the start, with
+ * no other conversion running and on a new thread. A thread the converter
+ * crashed on never calls it again, its later shaders go to new threads too: in
+ * the 1:07 PM run the converter ended the whole app about a second after such a
+ * crash. Each conversion reads its own copy of the bytecode (developer forum
+ * thread 837182: parallel conversions can corrupt memory). A crash is never put
+ * into the shader cache; for the rest of the session the shader counts as failed,
+ * and a graphics pipeline without its shader becomes a placeholder (see
+ * pso-placeholder).
+ * msc-serial = 1 converts one shader at a time from the start (slower loading). */
+#define MAD_IR_STARTED 0x4d434f4eu   /* no madeira_ir_status: the converter always writes one */
+#define MAD_IR_BAD_MAX 64
+static SRWLOCK g_ir_run_lock = SRWLOCK_INIT;   /* shared: a normal conversion; exclusive: a second try, or msc-serial */
+static SRWLOCK g_ir_bad_lock = SRWLOCK_INIT;
+static struct { UINT64 k0, k1, len; } g_ir_bad[MAD_IR_BAD_MAX];   /* shaders given up on in this session */
+static unsigned g_ir_bad_n;
+static volatile LONG g_ir_crashes, g_ir_giveups, g_ir_tls = -1;
+struct mad_ir_job { struct madeira_ir_convert_args *a; int alone; };
+static void mad_ir_run(struct madeira_ir_convert_args *a, int alone) {
+    const uint64_t dxil = a->dxil;
+    void *own = a->dxil && a->dxil_len ? malloc((SIZE_T)a->dxil_len) : NULL;
+    if (own) { memcpy(own, (const void *)(uintptr_t)dxil, (SIZE_T)a->dxil_len); a->dxil = (uint64_t)(uintptr_t)own; }
+    a->ret_status = MAD_IR_STARTED;
+    if (alone) AcquireSRWLockExclusive(&g_ir_run_lock); else AcquireSRWLockShared(&g_ir_run_lock);
+    MadeiraIRConvert(a);
+    if (alone) ReleaseSRWLockExclusive(&g_ir_run_lock); else ReleaseSRWLockShared(&g_ir_run_lock);
+    a->dxil = dxil;
+    free(own);
+}
+static DWORD WINAPI mad_ir_job_thread(void *arg) {
+    struct mad_ir_job *j = arg;
+    mad_ir_run(j->a, j->alone);
+    return 0;
+}
+/* A new thread cannot start while this one holds the loader lock. */
+static int mad_ir_loader_locked(void) {
+    BOOLEAN (WINAPI *held)(RTL_CRITICAL_SECTION *) =
+        (BOOLEAN (WINAPI *)(RTL_CRITICAL_SECTION *))(void *)GetProcAddress(GetModuleHandleA("ntdll.dll"), "RtlIsCriticalSectionLockedByThread");
+#ifdef __arm64ec__
+    char *teb = mad_teb_self();
+#else
+    char *teb = (char *)NtCurrentTeb();
+#endif
+    RTL_CRITICAL_SECTION *lock = *(RTL_CRITICAL_SECTION **)(*(char **)(teb + 0x60) + 0x110);   /* TEB64.Peb, PEB64.LoaderLock */
+    return !held || !lock || held(lock);
+}
+static void mad_ir_run_fresh(struct madeira_ir_convert_args *a, int alone) {
+    struct mad_ir_job j = { a, alone };
+    HANDLE t = mad_ir_loader_locked() ? NULL : CreateThread(NULL, 0, mad_ir_job_thread, &j, 0, NULL);
+    if (!t) { mad_ir_run(a, alone); return; }
+    WaitForSingleObject(t, INFINITE);
+    CloseHandle(t);
+}
+static int mad_ir_thread_spent(int mark) {   /* did the converter crash on this thread? */
+    LONG i = g_ir_tls;
+    if (i < 0) {
+        DWORD n;
+        if (!mark || (n = TlsAlloc()) == TLS_OUT_OF_INDEXES) return 0;
+        if (InterlockedCompareExchange(&g_ir_tls, (LONG)n, -1) != -1) TlsFree(n);
+        i = g_ir_tls;
+    }
+    if (mark) TlsSetValue((DWORD)i, (void *)1);
+    return TlsGetValue((DWORD)i) != NULL;
+}
+static int mad_ir_bad(const UINT64 k[2], UINT64 len, int add) {
+    unsigned i; int hit = 0;
+    if (add) AcquireSRWLockExclusive(&g_ir_bad_lock); else AcquireSRWLockShared(&g_ir_bad_lock);
+    for (i = 0; i < g_ir_bad_n && !hit; i++) hit = g_ir_bad[i].k0 == k[0] && g_ir_bad[i].k1 == k[1] && g_ir_bad[i].len == len;
+    if (add && !hit && g_ir_bad_n < MAD_IR_BAD_MAX) { g_ir_bad[g_ir_bad_n].k0 = k[0]; g_ir_bad[g_ir_bad_n].k1 = k[1]; g_ir_bad[g_ir_bad_n++].len = len; }
+    if (add) ReleaseSRWLockExclusive(&g_ir_bad_lock); else ReleaseSRWLockShared(&g_ir_bad_lock);
+    return hit;
+}
+static void mad_ir_failed(struct madeira_ir_convert_args *a) {
+    a->ret_len = 0; a->ret_error_code = 0;
+    a->ret_status = MADEIRA_IR_NO_METALLIB;   /* not COMPILE_FAILED: msc-fail-memo must not remember it */
+    snprintf(a->ret_note, sizeof a->ret_note, "the converter crashed on it");
+}
+static void mad_ir_convert_guarded(struct madeira_ir_convert_args *a) {
+    const unsigned char *b = (const unsigned char *)(uintptr_t)a->dxil;
+    UINT64 k[2] = { 0, 0 };   /* the container's own hash: the same in every run */
+    char id[33] = "?"; unsigned i; int spent; LONG n;
+    if (!mad_ir_crash_retry_on()) { MadeiraIRConvert(a); return; }
+    if (b && a->dxil_len >= 20) memcpy(k, b + 4, sizeof k);
+    if (g_ir_giveups && (k[0] || k[1]) && mad_ir_bad(k, a->dxil_len, 0)) { mad_ir_failed(a); return; }
+    spent = mad_ir_thread_spent(0);
+    if (spent) mad_ir_run_fresh(a, g_ir_serial); else mad_ir_run(a, g_ir_serial);
+    if (a->ret_status != MAD_IR_STARTED) return;
+    n = InterlockedIncrement(&g_ir_crashes);
+    if (!spent) mad_ir_thread_spent(1);
+    if (b && a->dxil_len >= 20) for (i = 0; i < 16; i++) snprintf(id + 2 * i, 3, "%02x", b[4 + i]);
+    if (n <= 32)
+        d3d12_log("[msc-crash] #%ld the converter crashed on shader %s (%llu bytes%s); converting it again alone on a new thread\n",
+                  (long)n, id, (unsigned long long)a->dxil_len, a->ps_valid ? ", pixel" : "");
+    mad_ir_run_fresh(a, 1);
+    if (a->ret_status != MAD_IR_STARTED) {
+        if (n <= 32) d3d12_log("[msc-crash] shader %s: the second try ended with status %u, %llu bytes\n", id, a->ret_status,
+                               (unsigned long long)a->ret_len);
+        return;
+    }
+    if (n <= 32) d3d12_log("[msc-crash] shader %s: the converter crashed again; the shader is left out of this session\n", id);
+    if (k[0] || k[1]) mad_ir_bad(k, a->dxil_len, 1);
+    InterlockedIncrement(&g_ir_giveups);
+    mad_ir_failed(a);
+}
 /* A sizing call that misses: convert ONCE, with room for every output the fill
  * call will ask for (the caller's own range arrays and entry buffer, plus
  * temporary ones for the metallib, vertex inputs, resource locations and the
@@ -19870,13 +19994,13 @@ static int mad_sc_convert_full(struct madeira_ir_convert_args *a, const UINT64 k
     if (!b.out_entry) b.out_entry = (uint64_t)(uintptr_t)entry;
     *(char *)(uintptr_t)b.out_entry = 0;   /* the converter only writes a name it found */
     if (buf2) { b.out_buf2 = (uint64_t)(uintptr_t)buf2; b.out_cap2 = 256u << 10; }
-    MadeiraIRConvert(&b);
+    mad_ir_convert_guarded(&b);
     if (b.ret_status == MADEIRA_IR_BUFFER_TOO_SMALL && b.ret_len > cap && b.ret_len <= (256u << 20)) {
         free(buf);   /* bigger than the guess: once more into the exact size */
         cap = (SIZE_T)b.ret_len;
         if (!(buf = malloc(cap))) goto done;
         b.out_buf = (uint64_t)(uintptr_t)buf; b.out_cap = cap;
-        MadeiraIRConvert(&b);
+        mad_ir_convert_guarded(&b);
     }
     if (b.ret_status != MADEIRA_IR_OK) {
         if (b.ret_status != MADEIRA_IR_BUFFER_TOO_SMALL) {
@@ -19987,7 +20111,7 @@ static void mad_ir_convert_cached(struct madeira_ir_convert_args *a) {   /* made
 }
 static void mad_ir_convert_cached_impl(struct madeira_ir_convert_args *a) {
     UINT64 key[2]; int fresh = 0;
-    if (!mad_sc_init()) { MadeiraIRConvert(a); return; }
+    if (!mad_sc_init()) { mad_ir_convert_guarded(a); return; }
     mad_sc_key(a, key);
     if (g_scn) mad_scn_key_note(a, key);   /* madeira-bcd shader-cache-native: pso-lazy-libs asks for it again */
     if (mad_sc_load(a, key, &fresh)) {
@@ -19999,8 +20123,8 @@ static void mad_ir_convert_cached_impl(struct madeira_ir_convert_args *a) {
         int r = mad_sc_convert_full(a, key);
         if (r < 0 || (r > 0 && mad_sc_load(a, key, &fresh))) return;
     }
-    MadeiraIRConvert(a);
-    if (a->out_buf && a->ret_status == MADEIRA_IR_OK && a->ret_len <= a->out_cap) {
+    mad_ir_convert_guarded(a);
+    if (a->out_buf && a->ret_status == MADEIRA_IR_OK && (a->ret_len || !mad_ir_crash_retry_on()) && a->ret_len <= a->out_cap) {
         InterlockedIncrement(&g_sc_miss);
         mad_sc_save(a, key);
         mad_sc_stats();
@@ -21958,7 +22082,7 @@ static HRESULT device_CreateGraphicsPipelineState_impl(ID3D12Device *This,
          * draws are skipped and counted. Horizon Zero Dawn (build 475, 2026-10-09
          * 16:20) played on with thousands of refused pipelines, then stopped with
          * an "Error" box when its settings menu was refused one. */
-        if (mad_pso_placeholder_on()) {
+        if (mad_pso_placeholder_on() || g_ir_giveups) {   /* msc-crash-retry: also once the converter crashed on a shader for good */
             LONG n = InterlockedIncrement(&g_pso_placeholders);
             if (n <= 16 || !(n % 500))
                 d3d12_log("[madeira-d3d12] pso-placeholder: the %s stage did not convert; returning a placeholder "
@@ -25222,6 +25346,134 @@ static HRESULT STDMETHODCALLTYPE swap_QI(IDXGISwapChain4 *T, REFIID riid, void *
     return E_NOINTERFACE;
 }
 static ULONG STDMETHODCALLTYPE swap_AddRef(IDXGISwapChain4 *T) { return mad_addref((struct mad_obj *)T); }
+/* madeira-bcd: Lossless Scaling frame generation for Direct3D 12 games (Porthole port, item 1). The passes are Direct3D 11 compute shaders and
+ * run on a device of their own in DXMT's d3d11.dll (dxmt/src/d3d11/d3d11_lsfg_bridge.cpp, whose struct DXMTLsfgFrame this
+ * mirrors). Present copies the finished picture into a texture that DLL hands out, signals a Metal shared event, lets it
+ * run the passes, then presents each generated picture (after waiting for the DLL's event) before the game's own. Any failure means "no extra
+ * frames". Nothing of this runs unless the app set MADEIRA_LSFG_CTL for the session (a game's own `lossless-scaling` line): the first Present
+ * reads the variable once, and without it that is all that ever happens.
+ * From Porthole's patches 0191 and 0196 (https://github.com/tylerkaska112/Porthole, GPL-3.0-or-later, copyright 2026 The Porthole authors),
+ * modified for BCD in November 2026: the swap chain it follows is given up when that swap chain is released, so a recreated one is followed.
+ * Copyright 2026 thebcd69 (BCD); BCD Material: additional terms under GPL-3.0 section 7 apply, see LICENSE-BCD.md. Modified for Madeira in
+ * December 2026: the log text, and the copy waits for the frame's batches when the present does (mad_strict_cb_wait). */
+struct lsfg_bridge_frame {
+    UINT size, width, height, dxgi_format;
+    UINT64 input_texture, input_event, input_value;
+    UINT count, reserved;
+    UINT64 out_texture[3];
+    UINT64 out_event, out_value;
+    UINT64 done_event, done_value;
+};
+static struct {
+    int state;   /* 0 = not looked at yet, 1 = available, -1 = off for this process */
+    int (*begin)(struct lsfg_bridge_frame *);
+    int (*run)(struct lsfg_bridge_frame *);
+    void (*abort_)(struct lsfg_bridge_frame *);
+    const void *sc;   /* the one swap chain that gets extra frames; compared, never dereferenced */
+} g_lsfg;
+static void mad_blit_texture(obj_handle_t enc, obj_handle_t src, obj_handle_t dst, UINT w, UINT h) {
+    struct wmtcmd_blit_copy_from_texture_to_texture t2t;
+    memset(&t2t, 0, sizeof t2t);
+    t2t.type = WMTBlitCommandCopyFromTextureToTexture;
+    t2t.src = src;
+    t2t.src_size.width = w;
+    t2t.src_size.height = h;
+    t2t.src_size.depth = 1;
+    t2t.dst = dst;
+    MTLBlitCommandEncoder_encodeCommands(enc, (const struct wmtcmd_base *)&t2t);
+}
+/* Before the game's picture is presented: returns how many generated pictures are to be shown first (lf describes them). */
+static UINT mad_lsfg_before(struct mad_swapchain *s, struct mad_resource *src, struct lsfg_bridge_frame *lf) {
+    struct mad_device *dv;
+    obj_handle_t cb, enc;
+    if (g_lsfg.state < 0) return 0;
+    if (g_lsfg.state == 0) {
+        char b[8];
+        HMODULE m;
+        if (!GetEnvironmentVariableA("MADEIRA_LSFG_CTL", b, sizeof b)) { g_lsfg.state = -1; return 0; }
+        m = LoadLibraryA("d3d11.dll");
+        if (m) {
+            g_lsfg.begin = (int (*)(struct lsfg_bridge_frame *))(void *)GetProcAddress(m, "DXMTLsfgBegin");
+            g_lsfg.run = (int (*)(struct lsfg_bridge_frame *))(void *)GetProcAddress(m, "DXMTLsfgRun");
+            g_lsfg.abort_ = (void (*)(struct lsfg_bridge_frame *))(void *)GetProcAddress(m, "DXMTLsfgAbort");
+        }
+        if (!g_lsfg.begin || !g_lsfg.run || !g_lsfg.abort_) {
+            d3d12_log("[lsfg] Direct3D 12 frame generation is not available: d3d11.dll has no bridge (%s)\n",
+                      m ? "functions missing" : "d3d11.dll did not load");
+            g_lsfg.state = -1;
+            return 0;
+        }
+        g_lsfg.state = 1;
+        d3d12_log("[lsfg] Direct3D 12 frame generation: bridge found in d3d11.dll\n");
+    }
+    if (!src || !src->texture) return 0;
+    if (g_lsfg.sc && g_lsfg.sc != (const void *)s) return 0;
+    if (!g_lsfg.sc) {
+        if (src->width < 640 || src->height < 360) return 0;   /* a probe or helper window */
+        g_lsfg.sc = (const void *)s;
+        d3d12_log("[lsfg] Direct3D 12 frame generation follows swap chain %p (%ux%u, DXGI format %u)\n", (void *)s, (unsigned)src->width,
+                  (unsigned)src->height, (unsigned)s->desc.Format);
+    }
+    dv = s->queue->device;
+    if (!dv->mtl_queue) return 0;
+    memset(lf, 0, sizeof *lf);
+    lf->size = sizeof *lf; lf->width = src->width; lf->height = src->height; lf->dxgi_format = (UINT)s->desc.Format;
+    if (!g_lsfg.begin(lf)) return 0;
+    cb = MTLCommandQueue_commandBuffer(dv->mtl_queue);
+    if (cb && g_sd_state > 0 && g_fence_strict) mad_strict_cb_wait(dv, cb);   /* as the present below: the copy starts after the frame's batches */
+    enc = cb ? MTLCommandBuffer_blitCommandEncoder(cb) : 0;
+    if (!enc) { g_lsfg.abort_(lf); return 0; }
+    g_enc_seq++;
+    if (g_f6_used && dv->enc_fence) { obj_handle_t df = dv->enc_fence; f6_encode(enc, F6_BLIT, &df, 1, 0); }
+    mad_blit_texture(enc, src->texture, (obj_handle_t)lf->input_texture, src->width, src->height);
+    MTLCommandEncoder_endEncoding(enc);
+    MTLCommandBuffer_encodeSignalEvent(cb, (obj_handle_t)lf->input_event, lf->input_value);
+    MTLCommandBuffer_commit(cb);
+    return (UINT)g_lsfg.run(lf);
+}
+/* The generated pictures go to the screen before the game's own, each from a command buffer of its own (see the Direct3D 11 swap chain: three
+ * drawables only). With MetalFX upscaling in this swap chain (metalfx-upscale) each is enlarged like the game's own. */
+static void mad_lsfg_show(struct mad_swapchain *s, struct lsfg_bridge_frame *lf, UINT n, UINT w, UINT h) {
+    UINT i;
+    int signalled = 0;
+    /* Wait for the passes on the CPU first, for a moment only. The queue is in order: a copy that waited on the GPU for passes that are slow (the
+     * first run compiles the shaders) would hold every later command buffer of the game behind it. Not ready in time: this frame is shown without
+     * the extra pictures, and the bridge starts no new passes until these are done. */
+    if (!MTLSharedEvent_waitUntilSignaledValue((obj_handle_t)lf->out_event, lf->out_value, 40)) {
+        static LONG said;
+        if (InterlockedIncrement(&said) <= 5)
+            d3d12_log("[lsfg] Direct3D 12: the passes were not done after 40 ms (event %llu of %llu); this frame goes without the extra pictures\n",
+                      (unsigned long long)MTLSharedEvent_signaledValue((obj_handle_t)lf->out_event), (unsigned long long)lf->out_value);
+        MTLSharedEvent_signalValue((obj_handle_t)lf->done_event, lf->done_value);
+        return;
+    }
+    for (i = 0; i < n && i < 3; i++) {
+        obj_handle_t dr = MetalLayer_nextDrawable(s->layer), tex, cb, enc;
+        obj_handle_t copy_src = (obj_handle_t)lf->out_texture[i];
+        UINT cw = w, ch = h;
+        if (!dr) break;
+        tex = MetalDrawable_texture(dr);
+        cb = tex ? MTLCommandQueue_commandBuffer(s->queue->device->mtl_queue) : 0;
+        if (!cb) break;
+        MTLCommandBuffer_encodeWaitForEvent(cb, (obj_handle_t)lf->out_event, lf->out_value);
+        if (s->fx_scaler && s->fx_out) {   /* the generated picture is enlarged like the game's own (the scaler takes any texture of its input format) */
+            obj_handle_t ff = (g_f6_used && s->queue->device->enc_fence) ? s->queue->device->enc_fence : 0;
+            MTLCommandBuffer_encodeSpatialScale(cb, s->fx_scaler, copy_src, s->fx_out, ff);
+            copy_src = s->fx_out; cw = s->fx_w; ch = s->fx_h;
+        }
+        enc = MTLCommandBuffer_blitCommandEncoder(cb);
+        if (enc) {
+            g_enc_seq++;
+            mad_blit_texture(enc, copy_src, tex, cw, ch);
+            MTLCommandEncoder_endEncoding(enc);
+        }
+        if (i + 1 == n || i + 1 == 3) { MTLCommandBuffer_encodeSignalEvent(cb, (obj_handle_t)lf->done_event, lf->done_value); signalled = 1; }
+        MTLCommandBuffer_presentDrawable(cb, dr);
+        MTLCommandBuffer_commit(cb);
+    }
+    if (!signalled) MTLSharedEvent_signalValue((obj_handle_t)lf->done_event, lf->done_value);   /* the bridge's next run must not wait for what was not queued */
+}
+
 static ULONG STDMETHODCALLTYPE swap_Release(IDXGISwapChain4 *T) {
     struct mad_swapchain *s = (struct mad_swapchain *)T;
     LONG n = InterlockedDecrement(&s->refs);
@@ -25237,6 +25489,7 @@ static ULONG STDMETHODCALLTYPE swap_Release(IDXGISwapChain4 *T) {
         t1 = mad_tick();
         mad_swap_release_buffers(s);
         if (g_layer_cfg_owner == s) g_layer_cfg_owner = NULL;   /* the next Present re-applies its own layer settings */
+        if (g_lsfg.sc == (const void *)s) g_lsfg.sc = NULL;   /* madeira-bcd: Lossless Scaling frame generation follows the next large swap chain */
         if (s->view) ReleaseMetalView(s->view);
         if (s->latency_event) CloseHandle(s->latency_event);
         if (s->fs_output) IDXGIOutput_Release(s->fs_output);   /* ml-erE069 */
@@ -25585,6 +25838,11 @@ static void mad_present_run(struct mad_swapchain *s, UINT idx) {
                       s->desc.Width, s->desc.Height, (void *)s->hwnd, (unsigned long long)s->presents);
         mad_swd_step(s->queue, 'A');
         mad_swap_apply_layer(s);
+    }
+    {   /* madeira-bcd: Lossless Scaling frame generation (Direct3D 12 bridge): nothing without MADEIRA_LSFG_CTL (g_lsfg.state is -1 after the first Present) */
+        struct lsfg_bridge_frame lf;
+        UINT ngen = mad_lsfg_before(s, src, &lf);
+        if (ngen) mad_lsfg_show(s, &lf, ngen, src->width, src->height);
     }
     mad_swd_step(s->queue, 'D');
     { LONG64 td = mad_qpc();   /* ml1128 */

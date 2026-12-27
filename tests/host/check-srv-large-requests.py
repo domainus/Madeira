@@ -43,6 +43,7 @@ service = service[:service.index('\n#endif', service.index('static void ios_door
 x18 = '__asm__ volatile("mov %0, x18" : "=r"(x18_val));'
 
 client = ''.join(function(ntdll, head) for head in (
+    'BOOL ios_srv_more_rings(void)',
     'static unsigned int send_request( int request_fd, const struct __server_request_info *req )',
     'static BOOL read_reply_data( void *buffer, size_t size )',
     'static BOOL ios_read_reply_guest( void *buffer, size_t size, int req, BOOL *fault )',
@@ -74,6 +75,11 @@ harness = r'''
 
 /* ---- the wake: a counted semaphore ---- */
 typedef int semaphore_t;
+typedef unsigned int mach_port_t;
+#define IOS_IOSTUCK_TIDS 1024
+static struct { unsigned int calls, fails; int ret, err; unsigned long long t_ns; } ios_iostuck_rd[IOS_IOSTUCK_TIDS];
+struct thread;
+static void ios_iostuck_note( struct thread *t, int ret, int err ) { (void)t; (void)ret; (void)err; }
 static semaphore_t ios_srv_wake_sem = 1;
 static pthread_mutex_t sem_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t sem_ready = PTHREAD_COND_INITIALIZER;
@@ -156,9 +162,6 @@ static void fatal_protocol_error( struct thread *thread, const char *err, ... )
 static void call_req_handler( struct thread *thread );
 void read_request( struct thread *thread );
 void ios_fd_poll_in( struct fd *fd ) { if (fd->events & POLLIN) read_request( fd->thread ); }
-#define IOS_IOSTUCK_TIDS 4096
-static struct { unsigned int calls; } ios_iostuck_rd[IOS_IOSTUCK_TIDS];
-static void ios_iostuck_note( struct thread *t, ssize_t r, int e ) { (void)t; (void)r; (void)e; }
 ''' + server + r'''
 /* echo: the reply is every request byte inverted, or as many of them as the client takes */
 static void call_req_handler( struct thread *thread )
@@ -198,18 +201,18 @@ static void *server_loop( void *arg )
 /* ---- the client ---- */
 struct thread_data { int request_fd, reply_fd; };
 static __thread struct thread_data tdata;
-static struct thread_data *ntdll_get_thread_data(void) { return &tdata; }
-#define get_thread_data() ntdll_get_thread_data()
-struct ios_inflight_entry { volatile unsigned int tid; volatile int request_fd; volatile int req; volatile unsigned long long t0_ns; };
-#define IOS_INFLIGHT_SLOTS 4096
-static struct ios_inflight_entry ios_srv_inflight[IOS_INFLIGHT_SLOTS];
-int ios_swap_late_kw_begin( const void *base, size_t size ) { (void)base; (void)size; return -1; }
-void ios_swap_late_kw_end( int slot ) { (void)slot; }
+static struct thread_data *get_thread_data(void) { return &tdata; }
+#define IOS_INFLIGHT_SLOTS 64
+struct ios_inflight_entry { int request_fd, req; unsigned long long t0_ns; unsigned int tid; } ios_srv_inflight[IOS_INFLIGHT_SLOTS];
+#define CLOCK_UPTIME_RAW 0
+static unsigned long long clock_gettime_nsec_np( int c ) { (void)c; return 0; }
 struct fake_teb { struct { void *UniqueProcess, *UniqueThread; } ClientId; };
 static __thread struct fake_teb teb;
 static struct fake_teb *NtCurrentTeb(void) { return &teb; }
 #define HandleToULong(h) ((unsigned int)(uintptr_t)(h))
 static unsigned int GetCurrentThreadId(void) { return HandleToULong( teb.ClientId.UniqueThread ); }
+int ios_swap_late_kw_begin( const void *p, size_t n ) { (void)p; (void)n; return 0; }
+void ios_swap_late_kw_end( int k ) { (void)k; }
 static int fd_socket = -1;
 volatile int ios_srv_req_count, g_madeira_srv_direct;
 #define IOS_SECTION_ABORT 0x40000000u

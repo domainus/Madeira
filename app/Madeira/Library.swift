@@ -170,6 +170,9 @@ final class LibraryController: ObservableObject, @unchecked Sendable {
     /// The directions the left stick is pushed in now (with its in/out gap).
     private var stick: UInt32 = 0
     private var repeatAt = Date.distantFuture
+    /// (pad-follow) Commands sent to the main thread and not run yet, and the repeats left out meanwhile.
+    private var waiting = 0
+    private var skipped = 0
     private let allowed = MadeiraConfig.flag("MADEIRA_FRONTEND_CONTROLLER")
     var ownsInput: Bool { lock.lock(); defer { lock.unlock() }; return enabled && owns }
     func configure(enabled: Bool, ownsInput: Bool) {
@@ -208,17 +211,23 @@ final class LibraryController: ObservableObject, @unchecked Sendable {
         var pressed = buttons & ~last; last = buttons
         // A held direction repeats, so a long row or list is crossed without tapping.
         let direction = buttons & 0xF
+        var left = 0
         if !owns || direction == 0 || direction.nonzeroBitCount > 1 {
             heldDirection = 0; repeatAt = .distantFuture
+            left = skipped; skipped = 0
         } else if direction != heldDirection || pressed & 0xF != 0 {
             heldDirection = direction; repeatAt = now.addingTimeInterval(0.35)
         } else if now >= repeatAt {
-            pressed |= direction; repeatAt = now.addingTimeInterval(0.1)
+            repeatAt = now.addingTimeInterval(0.1)
+            // (pad-follow) The screen is still busy with the last move: repeats sent now would all run at
+            // once when it is done, and the highlight would jump past games. A new press always counts.
+            if waiting > 0, PadFollow.on { skipped += 1 } else { pressed |= direction }
         }
         let own = owns, announce = !announced; announced = true
         var newName: String?
         if let name, !name.isEmpty, !named.contains(name) { named.insert(name); newName = name }
         lock.unlock()
+        if left > 0 { LogStore.shared.log("[pad-follow] held direction: \(left) repeat(s) left out, the screen was busy") }
         if announce { DispatchQueue.main.async { self.connected = true; fputs("[frontend-controller] navigation active\n", stderr) } }
         if let newName { fputs("[menu-pad] connected \(newName)\n", stderr) }
         var command: String?
@@ -232,7 +241,9 @@ final class LibraryController: ObservableObject, @unchecked Sendable {
             if command == nil, pressed != 0 { LogTrail.pressedUnused(pressed) }
         }
         if let command {
+            lock.lock(); waiting += 1; lock.unlock()
             DispatchQueue.main.async {
+                defer { self.lock.lock(); self.waiting -= 1; self.lock.unlock() }
                 // madeira-log-trail: the press, and where the ring was before and after it.
                 let before = MainActor.assumeIsolated { LogTrail.ring }
                 self.commands.send(command)
@@ -629,6 +640,12 @@ struct LibraryEntry: Codable, Identifiable {
     /// Display › Smooth motion (VideoFrames.swift): 1 or 3 pictures between two frames, passed on as this game's
     /// `video-frames` line; nil = off. Never together with frameGeneration.
     var videoFrames: Int?
+    /// Display › Lossless Scaling (LosslessScaling.swift): 1 to 3 frames added between two of the game's, passed on as this game's
+    /// `lossless-scaling` line; nil = off. Never together with frameGeneration or videoFrames. The other two are the Session
+    /// menu's: the motion search's divisor (nil = 1) and the quality passes (nil = the lighter ones).
+    var losslessScaling: Int?
+    var losslessFlow: Double?
+    var losslessQuality: Bool?
     /// Game details › Display › Graphics: "recommended" or "faster" (GraphicsPresets); nil = the game's own.
     var graphicsPreset: String?
     /// ml1298: a reservation of 64 GB or more that the address space cannot hold
@@ -652,6 +669,11 @@ struct LibraryEntry: Codable, Identifiable {
         if let metalFXUpscale { lines.append("metalfx-upscale = \(metalFXUpscale)") }
         if let screenEffects { lines.append("screen-fx = \(screenEffects)") }
         if let videoFrames { lines.append("video-frames = \(videoFrames)") }
+        if let losslessScaling {
+            lines.append("lossless-scaling = \(losslessScaling)")
+            if let losslessFlow { lines.append("lossless-flow = \(losslessFlow)") }
+            if losslessQuality == true { lines.append("lossless-quality = 1") }
+        }
         if largeReservations == true { lines.append("oversize-reserve = 1") }
         if let mouseSpeed { lines.append("env.MADEIRA_MOUSE_SPEED = \(mouseSpeed)") }
         if let stickMouseSpeed { lines.append("env.MADEIRA_STICK_MOUSE_SPEED = \(stickMouseSpeed)") }
@@ -676,11 +698,12 @@ struct LibraryEntry: Codable, Identifiable {
     var displayMode: DisplayMode { display.flatMap(DisplayMode.init(rawValue:)) ?? .fit }
 
     /// The Resolution this entry starts with: its own or Settings', and never narrower than 16:9 for a game whose list has
-    /// env.MADEIRA_WIDE_MONITOR = 1 (re9-wide-monitor). Off: env.MADEIRA_WIDE_MONITOR = 0 in the game's own settings.
+    /// env.MADEIRA_WIDE_MONITOR = 1 (re9-wide-monitor); 720: a 16:9 size of at least 720 lines (ow2-screen). Off: env.MADEIRA_WIDE_MONITOR = 0 in the game's own settings.
     var launchResolution: String {
         let size = ResolutionChoices.effective(resolution)
-        guard desktop != true, (ownLine("env.MADEIRA_WIDE_MONITOR") ?? MadeiraConfig.get("env.MADEIRA_WIDE_MONITOR")) == "1" else { return size }
-        return ResolutionChoices.atLeastWidescreen(size)
+        let wide = ownLine("env.MADEIRA_WIDE_MONITOR") ?? MadeiraConfig.get("env.MADEIRA_WIDE_MONITOR")
+        guard desktop != true, wide == "1" || wide == "720" else { return size }
+        return ResolutionChoices.atLeastWidescreen(size, minLines: wide == "720" ? 720 : 0)
     }
 
     var launchArguments: String {
@@ -1402,6 +1425,7 @@ struct LibraryEntry: Codable, Identifiable {
             LogStore.shared.log("[game-cfg] this game's config could not be written: \(error.localizedDescription)")
         }
         ScreenEffects.atLaunch(gameLines)
+        LosslessScaling.atLaunch(gameLines, linux: runsOnWineLinux)   // before Smooth motion, which stays off beside it
         VideoFrames.atLaunch(gameLines)
         TestDefaults.logFixesForGame(gameLines)   // [fixes] in this game's own log
         fputs("[frontend] launch profile applied\n", stderr)
@@ -1551,7 +1575,15 @@ final class LibraryModel: ObservableObject {
     private nonisolated(unsafe) static var resolvedDrive: URL?
     private static let driveLock = NSLock()
     @Published var enabled = false
-    @Published var entries: [LibraryEntry] = []
+    @Published var entries: [LibraryEntry] = [] { didSet { steamPositions = nil } }
+    /// Where each Steam game's first entry is in `entries`; made again at the first question after a change.
+    private var steamPositions: [Int: Int]?
+    func entry(steamAppID: Int) -> LibraryEntry? {
+        let positions = steamPositions ?? Dictionary(entries.enumerated().compactMap { i, e in e.steamAppID.map { ($0, i) } },
+                                                     uniquingKeysWith: { first, _ in first })
+        steamPositions = positions
+        return positions[steamAppID].map { entries[$0] }
+    }
     /// Incremented whenever custom artwork (cover, hero, logo) is written or cleared so all views refresh immediately.
     @Published var artRevision = 0
     /// Directory storing custom per-game covers, heroes, and logos (`Documents/madeira-art/`).
@@ -3177,6 +3209,14 @@ final class LibraryModel: ObservableObject {
         entry.videoFrames = VideoFrames.kept(pictures)   // (hunt-screen-effects)
         save(entry)
     }
+    /// Session menu › Lossless Scaling: counts at once, kept for the game's next start.
+    func keepLossless(_ control: LosslessScaling.Control) {
+        guard let id = current, var entry = entries.first(where: { $0.id == id }) else { return }
+        entry.losslessScaling = LosslessScaling.kept(control.enabled ? control.generated : nil)
+        entry.losslessFlow = control.flow == 1 ? nil : control.flow
+        entry.losslessQuality = control.performance ? nil : true
+        save(entry)
+    }
     func showMenu() {
         LibraryKeyboard.hide(); LibraryKeyBar.hide()
         LibraryController.shared.configure(enabled: enabled, ownsInput: true)
@@ -3376,6 +3416,7 @@ final class LibraryModel: ObservableObject {
         MadeiraConfig.endGame()   // (game-line-first) its own lines stop counting
         ScreenEffects.ended()
         VideoFrames.ended()
+        LosslessScaling.ended()
         let finishedEntry = activeEntry
         current = nil; activeEntry = nil; menu = false; sessionMessage = ""
         if let finishedEntry {
@@ -3987,12 +4028,14 @@ struct ExecutableBrowser: View {
             if BattleNet.enabled, folder.standardizedFileURL == LibraryModel.drive.standardizedFileURL {
                 BattleNetAddRow(select: select)
             }
+            // (game-import) Copy a game's folder or .zip from Files.
+            if GameImports.on, folder.standardizedFileURL == LibraryModel.drive.standardizedFileURL { GameImportRow(select: select) }
             if let error { Text(error).foregroundStyle(.red) }
             ForEach(files, id: \.path) { file in
                 if file.hasDirectoryPath {
                     NavigationLink { ExecutableBrowser(folder: file, select: select) } label: { Label(file.lastPathComponent, systemImage: "folder") }
                 } else {
-                    Button { do { select(try LibraryModel.inspect(file)) } catch { self.error = error.localizedDescription } } label: {
+                    Button { do { select(try BattleNet.inspectPicked(file)) } catch { self.error = error.localizedDescription } } label: {
                         Label(file.lastPathComponent, systemImage: file.pathExtension.lowercased() == "exe" ? "app.dashed" : "terminal")
                     }
                 }
@@ -4680,15 +4723,21 @@ struct LibraryDetail: View {
                 Text("2×").tag(Double?.some(2))
             }
             .padItem("gd-metalfx", cornerRadius: 12, inset: -6) { entry.metalFXUpscale = padNext([nil, 1.5, 2] as [Double?], after: entry.metalFXUpscale) }
-            Toggle("Frame generation (experimental)", isOn: Binding(get: { entry.frameGeneration ?? false }, set: { entry.frameGeneration = $0 ? true : nil; if $0 { entry.videoFrames = nil } }))
-                .padItem("gd-framegen", cornerRadius: 12, inset: -6) { entry.frameGeneration = entry.frameGeneration == true ? nil : true; if entry.frameGeneration == true { entry.videoFrames = nil } }
+            Toggle("Frame generation (experimental)", isOn: Binding(get: { entry.frameGeneration ?? false }, set: { entry.frameGeneration = $0 ? true : nil; if $0 { entry.losslessScaling = LosslessScaling.kept(nil); entry.videoFrames = nil } }))
+                .padItem("gd-framegen", cornerRadius: 12, inset: -6) { entry.frameGeneration = entry.frameGeneration == true ? nil : true; if entry.frameGeneration == true { entry.losslessScaling = LosslessScaling.kept(nil); entry.videoFrames = nil } }
             if entry.frameGeneration == true {
                 Text("Adds a generated frame between real ones. More latency; the FPS limit is ignored.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             if VideoFrames.enabled {
                 // (hunt-screen-effects) madeira.cfg's own setting shows, and Off stays off
-                VideoFramesRows(pictures: entry.frameGeneration == true ? entry.videoFrames ?? 0 : VideoFrames.shown(entry.videoFrames)) { entry.videoFrames = VideoFrames.kept($0); if $0 > 0 { entry.frameGeneration = nil } }
+                VideoFramesRows(pictures: entry.frameGeneration == true ? entry.videoFrames ?? 0 : VideoFrames.shown(entry.videoFrames)) { entry.videoFrames = VideoFrames.kept($0); if $0 > 0 { entry.losslessScaling = LosslessScaling.kept(nil) }; if $0 > 0 { entry.frameGeneration = nil } }
+            }
+            if LosslessScaling.enabled && !entry.runsOnWineLinux {
+                LosslessGameRows(frames: LosslessScaling.shown(entry.losslessScaling)) {
+                    entry.losslessScaling = LosslessScaling.kept($0)
+                    if $0 != nil { entry.frameGeneration = nil; entry.videoFrames = VideoFrames.kept(0) }
+                }
             }
             if ScreenEffects.enabled { ScreenEffectsRows(text: entry.screenEffects) { entry.screenEffects = $0 } }
             metalAPIRows
@@ -7312,7 +7361,8 @@ struct LibraryHUD: View {
                                         installerProgress: progress, installsFinished: DockInstallers.finishedAt != nil,
                                         waited: Date().timeIntervalSince(hostDue),
                                         restartHint: DockInstallers.installsOnly
-                                            ? (model.installsRestartReady ? DockInstallers.closeWords : DockInstallers.closingWords) : nil)
+                                            ? (model.installsRestartReady ? DockInstallers.closeWords : DockInstallers.closingWords) : nil,
+                                        stuckWords: MadeiraConfig.flag("MADEIRA_STEAM_STUCK_WORDS", fallback: true))
         }
     }
 
@@ -7716,7 +7766,10 @@ struct LibraryHUD: View {
 
     /// Smooth motion on the running game, next to the effects. Not while MetalFX frame generation runs.
     @ViewBuilder private var videoFramesSection: some View {
-        if VideoFrames.enabled && model.activeEntry?.runsOnWineLinux != true && !OutsideEngineSession.shared.running && model.activeEntry?.frameGeneration != true {
+        // One frame generator per session: a game that was started with Lossless Scaling shows its rows instead.
+        if LosslessScaling.live {
+            Section { LosslessSessionRows { model.keepLossless($0) } }
+        } else if VideoFrames.enabled && model.activeEntry?.runsOnWineLinux != true && !OutsideEngineSession.shared.running && model.activeEntry?.frameGeneration != true {
             Section { VideoFramesRows(pictures: videoFramesChoice, live: true) { videoFramesChoice = $0; model.setVideoFrames($0) } }
                 .onAppear { videoFramesChoice = VideoFrames.running }
         }
@@ -8195,6 +8248,9 @@ struct LibraryMetrics: View {
     @State private var lastGPUBuffers: UInt64 = 0
     @State private var gpu = -1.0
     @State private var gpuFrameMs = 0.0
+    /// (gpu-meter-vk-on) Seconds and frames since the GPU meter last moved.
+    @State private var gpuWait = 0.0
+    @State private var gpuWaitFrames = 0
     /// ml2021: the swap tier's figures (madeira_swap_overlay_stats): MB backed by the
     /// swap file, MB served from the donor pool, the pool's registered size, and the
     /// takes its free-RAM guard refused.
@@ -8249,8 +8305,8 @@ struct LibraryMetrics: View {
             result.append(Cell(id: "top", label: "TOP", value: cpu.map { String(format: "%.0f%%", $0.top) } ?? "–", width: 50))
         }
         if model.overlayFields.contains("GPU") && !ObeliskLinuxSession.shared.isGameSession {
-            result.append(Cell(id: "gpu", label: "GPU", value: gpu < 0 ? "–" : String(format: "%.0f%%", gpu), width: 50))
-            result.append(Cell(id: "gpums", label: "GPU MS", value: gpu < 0 || gpuFrameMs <= 0 ? "–" : String(format: "%.1f", gpuFrameMs), width: 56))
+            result.append(Cell(id: "gpu", label: "GPU", value: gpu < 0 ? "n/a" : String(format: "%.0f%%", gpu), width: 50))   // n/a, not a dash: a dash read as "GPU not used"
+            result.append(Cell(id: "gpums", label: "GPU MS", value: gpu < 0 || gpuFrameMs <= 0 ? "n/a" : String(format: "%.1f", gpuFrameMs), width: 56))
         }
         if model.overlayFields.contains("RAM") { result.append(Cell(id: "ram", label: "MB", value: "\(memory)", width: 54)) }
         if model.overlayFields.contains("JIT memory") { result.append(Cell(id: "jit", label: "JIT MB", value: jitMemory, width: 78)) }
@@ -8409,8 +8465,15 @@ struct LibraryMetrics: View {
                 if model.overlayFields.contains("GPU") && !ObeliskLinuxSession.shared.isGameSession {
                     let busy = madeira_gpu_total_busy_seconds(), buffers = madeira_gpu_total_cmdbufs()
                     let used = max(0, busy - lastGPUBusy)
-                    gpu = buffers > lastGPUBuffers ? min(100, used / max(0.001, dt) * 100) : -1
-                    gpuFrameMs = frames > 0 ? used * 1000 / Double(frames) : 0
+                    // A slow game can finish no GPU work within one refresh: the last figure stays until
+                    // the meter moves (the average since then), and reads n/a after 5 s without any.
+                    let waited = gpuWait + dt, shown = gpuWaitFrames + Int(frames)
+                    if buffers > lastGPUBuffers {
+                        gpu = min(100, used / max(0.001, waited) * 100)
+                        gpuFrameMs = shown > 0 ? used * 1000 / Double(shown) : 0
+                    } else if waited > 5 { gpu = -1 }
+                    let restart = buffers > lastGPUBuffers || waited > 5
+                    gpuWait = restart ? 0 : waited; gpuWaitFrames = restart ? 0 : shown
                     lastGPUBusy = busy; lastGPUBuffers = buffers
                 }
             }
@@ -8420,6 +8483,7 @@ struct LibraryMetrics: View {
         // (summary-speed) on as well while the session summary reads it
         madeira_gpu_total_enable((model.overlayFields.contains("GPU") && !ObeliskLinuxSession.shared.isGameSession) || SessionSummary.gpuMeterWanted ? 1 : 0)
         lastGPUBusy = madeira_gpu_total_busy_seconds(); lastGPUBuffers = madeira_gpu_total_cmdbufs(); gpu = -1
+        gpuWait = 0; gpuWaitFrames = 0
     }
     private var parts: [String] {
         var result: [String] = []
@@ -8433,7 +8497,7 @@ struct LibraryMetrics: View {
             result.append(cpu.map { String(format: "CPU %.0f%% (top %.0f%%)", $0.total, $0.top) } ?? "CPU —")
         }
         if model.overlayFields.contains("GPU") && !ObeliskLinuxSession.shared.isGameSession {
-            if gpu < 0 { result.append("GPU —") }
+            if gpu < 0 { result.append("GPU can't be read") }
             else if gpuFrameMs > 0 { result.append(String(format: "GPU %.0f%% (%.1f ms)", gpu, gpuFrameMs)) }
             else { result.append(String(format: "GPU %.0f%%", gpu)) }
         }
@@ -9379,6 +9443,8 @@ struct NewLookTabChrome: ViewModifier {
     let tab: NewLookTab
     /// The hints' height while they show, 0 while they are hidden (NewLookPadFix.hintsFit).
     @State private var hints: CGFloat = 0
+    /// (pad-follow) The tab's page, for where the hints go.
+    @State private var size = CGSize.zero
     @ViewBuilder func body(content: Content) -> some View {
         if NewLookPadFix.hintsFit {
             // In 0.2.70 the hints were a safe-area inset, but the pages did not move for it: on his
@@ -9389,7 +9455,10 @@ struct NewLookTabChrome: ViewModifier {
             content
                 .contentMargins(.bottom, room, for: .scrollContent)
                 .environment(\.newLookHintsInset, room)
-                .overlay(alignment: .bottom) { NewLookPadHints(tab: tab, height: $hints) }
+                .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
+                .overlay(alignment: .bottom) {
+                    NewLookPadHints(tab: tab, height: $hints, aside: PadFollow.on && tab == .library && LibraryHome.on && LibraryHome.wide(size))
+                }
         } else {
             content.safeAreaInset(edge: .bottom, spacing: 0) { NewLookPadHints(tab: tab) }
         }
@@ -9401,6 +9470,9 @@ struct NewLookPadHints: View {
     let tab: NewLookTab
     /// Told the hints' height, and 0 when they hide (NewLookTabChrome).
     var height: Binding<CGFloat>? = nil
+    /// (pad-follow) The new Library on a wide page: the hints sit at the trailing end, clear of the
+    /// rows' titles, which start at the leading one.
+    var aside = false
     @ObservedObject private var pad = PadHighlight.shared
     /// The console look's Library (FluxLook.swift): A on a rail cover plays, Menu opens its page.
     @AppStorage(FluxLook.key) private var consoleLook = true
@@ -9423,6 +9495,8 @@ struct NewLookPadHints: View {
                            ? [("A", L("Select")), ("Y", L("Why this rating")), ("B", L("Back"))]
                            : [("A", L("Select")), ("B", L("Back"))])
                 .padding(.bottom, 8)
+                .padding(.trailing, aside ? 16 : 0)
+                .frame(maxWidth: .infinity, alignment: aside && pad.layerName == PadLayer.root ? .trailing : .center)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { new in
                     if let height, height.wrappedValue != new { height.wrappedValue = new }
                 }

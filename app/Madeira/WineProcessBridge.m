@@ -1360,10 +1360,8 @@ static void madeira_overlay_mfc_sysx64(NSFileManager *fm, NSString *prefix, NSSt
     for (NSString *want in @[@"mfc140.dll", @"mfc140u.dll"]) {
         NSString *dst = [farmDir stringByAppendingPathComponent:want];
         NSString *old = [fm destinationOfSymbolicLinkAtPath:dst error:nil];
-        if (off) {
-            if (old) [fm removeItemAtPath:dst error:nil];   /* only a link of ours, never a real file */
-            continue;
-        }
+        if (old) [fm removeItemAtPath:dst error:nil];   /* only a link of ours, never a real file */
+        if (off) continue;
         NSString *src = nil;
         for (NSString *dir in sources) {
             for (NSString *f in [fm contentsOfDirectoryAtPath:dir error:nil]) {
@@ -1371,13 +1369,7 @@ static void madeira_overlay_mfc_sysx64(NSFileManager *fm, NSString *prefix, NSSt
             }
             if (src) break;
         }
-        if (!src) {
-            if (old) [fm removeItemAtPath:dst error:nil];   /* only a link of ours, never a real file */
-            absent++;
-            continue;
-        }
-        if (old && !strcmp(old.fileSystemRepresentation, src.fileSystemRepresentation)) { linked++; continue; }
-        if (old) [fm removeItemAtPath:dst error:nil];   /* only a link of ours, never a real file */
+        if (!src) { absent++; continue; }
         if ([fm createSymbolicLinkAtPath:dst withDestinationPath:src error:nil]) linked++;
     }
     if (use_arm64ec)
@@ -1921,28 +1913,33 @@ static void madeira_overlay_openal(NSFileManager *fm, NSString *prefix, NSString
     }
 }
 
-/* C:\windows\syswow64: the i386 farm, the Windows name for this pattern. A
- * 32-bit process's system32 is redirected here, and the unix loader's
- * machine -> directory mapping looks here for the 32-bit ntdll, kernel32 and
- * the rest. Linked for every session once the bundle has the i386 set, so a
- * 64-bit launcher can start a 32-bit child. */
-/* One link of a DLL farm: dst names src afterwards. The bundle path in src changes only
- * when the app is installed or updated, so a link that already reads src is left alone;
- * anything else there (a stale or dangling link, another target, a real file or folder)
- * is replaced. *renewed counts the links written. */
+/* farm-links-keep: the DLL farms hold more than 1,000 links, and the bundle path in them changes only when the app is
+ * installed or updated. From domainus's Madeira fork (39cd558): a link that already reads the right file is left alone;
+ * anything else there (a stale or dangling link, another target, a real file or folder) is replaced, as before.
+ * env.MADEIRA_FARM_KEEP = 0 removes and makes every link again at each start. */
+static int madeira_farm_link_is(const char *dst, const char *want)
+{
+    char have[PATH_MAX];
+    ssize_t n = readlink(dst, have, sizeof(have));
+    return n > 0 && (size_t)n < sizeof(have) && (size_t)n == strlen(want) && !memcmp(have, want, (size_t)n);
+}
+
+/* One link of a farm: dst names src afterwards. *renewed counts the links written. */
 static BOOL madeira_farm_link(NSFileManager *fm, NSString *dst, NSString *src, int *renewed)
 {
-    const char *want = src.fileSystemRepresentation;
-    char have[PATH_MAX];
-    ssize_t n = readlink(dst.fileSystemRepresentation, have, sizeof(have));
-
-    if (n > 0 && (size_t)n == strlen(want) && !memcmp(have, want, (size_t)n)) return YES;
+    if (!madeira_cfg_off_word(getenv("MADEIRA_FARM_KEEP")) &&
+        madeira_farm_link_is(dst.fileSystemRepresentation, src.fileSystemRepresentation)) return YES;
     [fm removeItemAtPath:dst error:nil];
     if (![fm createSymbolicLinkAtPath:dst withDestinationPath:src error:nil]) return NO;
     (*renewed)++;
     return YES;
 }
 
+/* C:\windows\syswow64: the i386 farm, the Windows name for this pattern. A
+ * 32-bit process's system32 is redirected here, and the unix loader's
+ * machine -> directory mapping looks here for the 32-bit ntdll, kernel32 and
+ * the rest. Linked for every session once the bundle has the i386 set, so a
+ * 64-bit launcher can start a 32-bit child. */
 static void madeira_link_syswow64(NSFileManager *fm, NSString *prefix, NSString *bundle)
 {
     NSString *farmDir = [prefix stringByAppendingPathComponent:@"drive_c/windows/syswow64"];
@@ -1954,8 +1951,7 @@ static void madeira_link_syswow64(NSFileManager *fm, NSString *prefix, NSString 
     {
         if ([f hasPrefix:@"."]) continue;
         NSString *dst = [farmDir stringByAppendingPathComponent:f];
-        if (madeira_farm_link(fm, dst, [source stringByAppendingPathComponent:f], &renewed))
-            linked++;
+        if (madeira_farm_link(fm, dst, [source stringByAppendingPathComponent:f], &renewed)) linked++;
     }
     dprintf(STDERR_FILENO, "[WineProc] Farm syswow64: %d links -> i386-windows (%d renewed)\n", linked, renewed);
 
@@ -4831,10 +4827,11 @@ static void *wine_process_thread(void *arg) {
                         "it started still run (%s) -- a launcher started the game; the session goes on until "
                         "they exit (%s)\n", n, names, autoWait ? "[launcher-wait-auto] MADEIRA_WAIT_AUTO=0 turns this off" : "MADEIRA_WAIT_CHILDREN=1");
                 unsigned ticks = 0, quitTicks = 0;
-                /* launcher-wait-system (from BCD): see madeira_wait_children.h. Off unless env.MADEIRA_WAIT_SYSTEM_END = 1 */
+                /* launcher-wait-system (from BCD): see madeira_wait_children.h. On since wait-system-on (Minecraft Dungeons II,
+                 * 0.3.13: "still running: 1 child process(es) (services.exe), 720 s"); env.MADEIRA_WAIT_SYSTEM_END = 0: off */
                 extern int madeira_live_user_processes(char *buf, int len);
                 const char *se = getenv("MADEIRA_WAIT_SYSTEM_END");
-                const int systemEnd = se && se[0] == '1';
+                const int systemEnd = !(se && se[0] == '0');
                 char userNames[256];
                 unsigned systemTicks = 0, autoTicks = 0, endTicks = 0;   /* the last two: launcher-wait-auto */
                 while ((n = madeira_live_game_children(names, sizeof names, -1.0)) > 0) {
@@ -4898,7 +4895,7 @@ static void *wine_process_thread(void *arg) {
         unsetenv("MADEIRA_SESSION_HZ"); unsetenv("MADEIRA_REPORT_HZ");   /* report-hz: per launch */
         g_madeira_srv_fgetpath = 0;
         unsetenv("MADEIRA_FEX_AVX"); unsetenv("MADEIRA_FRAMEGEN");   /* ml1184 */
-        unsetenv("MADEIRA_X64_HOOK_ZONE"); unsetenv("MADEIRA_SELF_WRITE"); unsetenv("MADEIRA_SELF_WRITE_PRIVATE");   /* ubisoft-self-write: per game */
+        unsetenv("MADEIRA_X64_HOOK_ZONE"); unsetenv("MADEIRA_SELF_WRITE"); unsetenv("MADEIRA_SELF_WRITE_PRIVATE"); unsetenv("MADEIRA_SELF_WRITE_EXES");   /* ubisoft-self-write: per game */
         unsetenv("DXMT_ENABLE_NVEXT"); unsetenv("DXMT_WSI_MONITOR_IDENTITY"); unsetenv("DXMT_WSI_MODE_TABLE");
         unsetenv("MADEIRA_GPU_VENDOR"); unsetenv("MADEIRA_GPU_DEVICE"); unsetenv("MADEIRA_GPU_NAME");
         /* madeira-bcd: the server's per-launch switches end with the session */

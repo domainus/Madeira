@@ -64,9 +64,8 @@ harness = r'''
 #include <stdarg.h>
 #include "winemetal.h"
 #include "madeira_ir_abi.h"
-typedef uint64_t UINT64; typedef int64_t LONG64; typedef int LONG; typedef uint32_t UINT32, UINT, DWORD; typedef uint16_t UINT16; typedef uint8_t UINT8;
+typedef uint64_t UINT64; typedef int64_t LONG64; typedef int LONG; typedef uint32_t UINT32, UINT; typedef uint16_t UINT16; typedef uint8_t UINT8;
 typedef int SRWLOCK, CRITICAL_SECTION;
-static DWORD GetEnvironmentVariableA(const char *k, char *v, DWORD n) { (void)k; (void)v; (void)n; return 0; }
 #define AcquireSRWLockExclusive(l) (++*(l))
 #define ReleaseSRWLockExclusive(l) (--*(l))
 #define AcquireSRWLockShared(l) (++*(l))
@@ -78,8 +77,10 @@ static DWORD GetEnvironmentVariableA(const char *k, char *v, DWORD n) { (void)k;
 #define MAD_ROOT_PARAM_MAX 32
 #define MAD_ARG_RING_BYTES (64u * 1024u)
 #define MAD_ARG_SLOT_BYTES 1088u
-#define D3D12_RESOURCE_DIMENSION_TEXTURE1D 2
 #define D3D12_RESOURCE_DIMENSION_TEXTURE2D 3
+#define D3D12_RESOURCE_DIMENSION_TEXTURE1D 2
+typedef uint32_t DWORD; static DWORD GetEnvironmentVariableA(const char *n, char *b, DWORD c) { (void)n; (void)b; (void)c; return 0; }
+static int mad_env_is_0(const char *n) { (void)n; return 0; }
 #define RS_TABLES 0
 static LONG g_vis_fallback, g_null_cbv_bound; static int g_dump_tables, g_replay_split; static long skipped_why;
 static UINT64 mad_tick(void) { return 1; } static void mad_rs_step(int b, UINT64 *t) { (void)b; (void)t; }
@@ -91,8 +92,8 @@ static int mad_grow(void **p, unsigned *cap, unsigned need, size_t sz) { if (nee
 struct mad_descriptor { UINT64 gpu_va, texture_view_id, metadata; };
 struct mad_heap { struct mad_descriptor *cpu; UINT64 gpu_address; UINT count; };
 struct mad_device;
-struct mad_resource { obj_handle_t texture, buffer; struct mad_device *owner; unsigned srv_slot, uav_slot; UINT64 gpu_resource_id, size;
-    struct { UINT type, lvl0, nlvl, sl0, nsl, pf, swz; UINT64 id; } *xview; unsigned nxview; int tex_type, tex_pf; UINT tex_mips, tex_layers, width, height;
+struct mad_resource { obj_handle_t texture, buffer; struct mad_device *owner; unsigned srv_slot, uav_slot; UINT64 gpu_resource_id;
+    struct { UINT type, lvl0, nlvl, sl0, nsl, pf, swz; UINT64 id; } *xview; unsigned nxview; UINT64 size; int tex_type, tex_pf; UINT tex_mips, tex_layers, width, height;
     const char *name; struct { int Dimension; } desc; };
 struct mad_device { SRWLOCK list_lock; struct mad_resource **srv_res; unsigned nsrv, nsrv_cap; struct mad_resource **uav_res; unsigned nuav, nuav_cap;
     volatile LONG view_gen; CRITICAL_SECTION view_lock; struct mad_viewrec { UINT64 id; UINT32 a, b; UINT64 flat; } *vmap;
@@ -109,11 +110,10 @@ static long toks; static void mad_skin_tok(struct mad_exec *e, const struct made
 static UINT64 ctr_of[4]; static UINT64 mad_uavctr_get(UINT64 va) { return ctr_of[va >> 8 & 3]; }
 static long taken;   /* ring slots taken = tables and constants built */
 enum { CHUNKS = 64, QW = 200 };
+static struct mad_resource root_buf = { .size = 0x100000 };   /* every root SRV/UAV address is in this one buffer */
+static struct mad_resource *mad_resolve_address(struct mad_device *d, UINT64 a, UINT64 *off) { (void)d; *off = a & 0xffff; return &root_buf; }
 static int mad_list_ring_grow(struct mad_exec *e) { struct mad_list *l = e->l; unsigned n = l->nrings; if (n == CHUNKS) { printf("ring\n"); exit(2); }
     l->rings[n] = 0x1000 + n; l->ring_cpu[n] = malloc(MAD_ARG_RING_BYTES); l->ring_gpu[n] = 0x700000000000ull + (UINT64)(n * 3) * MAD_ARG_RING_BYTES; l->nrings++; return 1; }
-static struct mad_resource *mad_resolve_address(struct mad_device *d, UINT64 va, UINT64 *off) { (void)d; (void)va; if (off) *off = 0; return NULL; }
-static void mad_ring_keep_together(struct mad_exec *e, const struct mad_rootsig *rs, UINT arg_qwords, int cb, UINT nair,
-                                   const struct madeira_ir_air_range *airv) { (void)e; (void)rs; (void)arg_qwords; (void)cb; (void)nair; (void)airv; }
 static UINT64 mad_texture_view_id(struct mad_device *d, struct mad_resource *r, enum WMTTextureType want, UINT lvl0, UINT nlvl, UINT sl0, UINT nsl, enum WMTPixelFormat pf, UINT swz);
 ''' + vmap + lists + find + ring + frm + air + build + r'''
 static UINT64 next_id = 1000; static UINT64 freed[64]; static unsigned nfreed;

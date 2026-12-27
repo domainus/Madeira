@@ -13,4 +13,9 @@
 size_t zstd_safe_decompress(void *dst, size_t dst_len,
                             const void *src, size_t src_len);
 
+/// The educational decoder used before (zstd_edu.c), same contract:
+/// env.MADEIRA_STEAM_ZSTD_LIB = 0 brings it back.
+size_t zstd_edu_safe_decompress(void *dst, size_t dst_len,
+                                const void *src, size_t src_len);
+
 #endif

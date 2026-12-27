@@ -42,7 +42,8 @@ def cut(text, start, end):
     return text[i:text.index(end, i) + len(end)]
 
 
-shared_types = (cut(proto, 'struct obj_locator\n', '};\n') +
+shared_types = (cut(proto, 'struct ratio\n', '};\n') +
+                cut(proto, 'struct obj_locator\n', '};\n') +
                 cut(proto, '#define MAX_ATOM_LEN', '} shared_object_t;\n'))
 write_macros = cut(file_h, '#define SHARED_WRITE_BEGIN(', '} while(0)\n')
 server = queue[queue.index('/* madeira-bcd: a ClipCursor that changes nothing'):
@@ -62,9 +63,8 @@ void __tsan_volatile_read8(void *p) {} void __tsan_volatile_read16(void *p) {}
 void __tsan_volatile_write1(void *p) {} void __tsan_volatile_write2(void *p) {} void __tsan_volatile_write4(void *p) {}
 void __tsan_volatile_write8(void *p) {} void __tsan_volatile_write16(void *p) {}
 #endif
-typedef int BOOL, LONG, NTSTATUS; typedef long long LONG64, timeout_t; typedef unsigned long long UINT64, object_id_t, mem_size_t, mod_handle_t, client_ptr_t, lparam_t;
+typedef int BOOL, LONG, NTSTATUS; typedef long long LONG64, timeout_t; typedef unsigned long long UINT64, object_id_t, mem_size_t, mod_handle_t;
 typedef unsigned int UINT, user_handle_t, data_size_t, atom_t; typedef unsigned short WCHAR;
-struct ratio { unsigned int num, den; };
 #define __int64 long long
 #define WINAPI
 #define FALSE 0
@@ -83,6 +83,7 @@ struct ratio { unsigned int num, den; };
 #include <stddef.h>
 struct rectangle { int left, top, right, bottom; };
 typedef struct { int left, top, right, bottom; } RECT;
+typedef unsigned long long lparam_t, client_ptr_t;
 ''' + shared_types + '\n@HEADER@\n' + write_macros + r'''
 /* ---- server ---- */
 struct desktop { desktop_shm_t *shared; unsigned int clip_flags; };

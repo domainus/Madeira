@@ -67,7 +67,7 @@ harness = r'''
 #include <stdint.h>
 #include <stdlib.h>
 #include "winemetal.h"
-typedef uint64_t UINT64; typedef int64_t LONG64; typedef int LONG; typedef uint32_t UINT32; typedef int SRWLOCK;
+typedef uint64_t UINT64; typedef int LONG; typedef uint32_t UINT32; typedef int SRWLOCK;
 #define MADEIRA_IR_BACKEND_AIRCONV 1
 #define EBF_OTHER 0
 #define AcquireSRWLockExclusive(l) (++*(l))
@@ -76,12 +76,11 @@ typedef uint64_t UINT64; typedef int64_t LONG64; typedef int LONG; typedef uint3
 #define ReleaseSRWLockShared(l) (--*(l))
 #define InterlockedIncrement(p) (++*(p))
 #define InterlockedExchangeAdd(p, v) (*(p) += (v))
-#define InterlockedExchangeAdd64(p, v) (*(p) += (v))
-static LONG g_es_use_n, g_ids_n;
-static LONG64 g_ids_t[4];
-static int ids_on;
-static UINT64 ids_p[4], ids_t0;
+static LONG g_es_use_n;
+enum { ids_on = 0 }; typedef int64_t LONG64; static UINT64 ids_p[4], ids_t0; static LONG64 g_ids_t[4], g_ids_n;   /* indirect draw split: off */
 static UINT64 mad_tick(void) { return 0; }
+#define InterlockedExchangeAdd64(p, v) (*(p) += (v))
+#define InterlockedIncrement64(p) (++*(p))
 static void mad_eb_flush_cur(int why) { (void)why; }
 static void d3d12_log(const char *f, ...) { (void)f; }
 static long long mad_cfg_int_pe(const char *k, long long d) { (void)k; return d; }

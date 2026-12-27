@@ -13,7 +13,6 @@ unsigned ZSTD_isError(size_t code);
 
 size_t zstd_safe_decompress(void *dst, size_t dst_len,
                             const void *src, size_t src_len) {
-    if (!src || !src_len) return (size_t)-1;
     // One-shot decoding writes straight into dst and allocates only a
     // fixed-size context, so a frame's declared window or size costs no memory.
     size_t produced = ZSTD_decompress(dst, dst_len, src, src_len);

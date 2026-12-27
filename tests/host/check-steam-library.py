@@ -88,7 +88,7 @@ library_swift = [
     'SwiftSteam/Content/DepotManifest.swift', 'SwiftSteam/Content/SteamLANPeer.swift', 'SwiftSteam/Library/SteamAppInfo.swift',
     'SwiftSteam/Library/SteamLibraryFetcher.swift', 'SwiftSteam/Install/AppManifestWriter.swift']
 c_files = ['SwiftSteam/chunk_zip.c', 'SwiftSteam/chunk_zip.h', 'SwiftSteam/lzma_shim.c', 'SwiftSteam/lzma_shim.h',
-           'SwiftSteam/zstd_shim.c', 'SwiftSteam/zstd_shim.h', 'SwiftSteam/zstddeclib.c']
+           'SwiftSteam/zstd_shim.c', 'SwiftSteam/zstd_shim.h', 'SwiftSteam/zstddeclib.c', 'SwiftSteam/zstd_edu.c', 'SwiftSteam/zstd_edu.h']
 project = (root / 'app/Madeira.xcodeproj/project.pbxproj').read_text()
 sources = {p: (app / p).read_text() for p in library_swift}
 for path, text in sources.items():
@@ -634,6 +634,8 @@ func le(_ v: UInt32) -> [UInt8] { [UInt8(v & 0xff), UInt8(v >> 8 & 0xff), UInt8(
     var refused: Set<UInt32> = []
     /// Apps Steam gives no manifest request code for.
     var noCodeApps: Set<UInt32> = []
+    /// Depots Steam gives no manifest request code for, whichever app asks.
+    var noCodeDepots: Set<UInt32> = []
     var requestCode: UInt64 = 0
     var authToken = ""
     var keyRequests: [(depot: UInt32, app: UInt32)] = []
@@ -748,7 +750,7 @@ func le(_ v: UInt32) -> [UInt8] { [UInt8(v & 0xff), UInt8(v >> 8 & 0xff), UInt8(
             }
             codeRequests.append((app, depot, gid))
             // The code is a fixed64 on the wire.
-            out.writeFixed64(fieldNumber: 1, value: noCodeApps.contains(app) ? 0 : requestCode)
+            out.writeFixed64(fieldNumber: 1, value: noCodeApps.contains(app) || noCodeDepots.contains(depot) ? 0 : requestCode)
         case .getCDNAuthToken:
             var depot: UInt32 = 0, host = "", app: UInt32 = 0
             while let tag = try d.readTag() {
@@ -1155,6 +1157,8 @@ func packageBuffer(apps: [UInt32], depots: [UInt32]) -> Data {
     let gid = (fx["gid\(version)"] as! Int)
     let gidShared = fx["gidShared"] as! Int
     let build = version == 1 ? 1000 : 1001
+    // (steam-shared-depot-skip) Steam names the shared depot's size: 80 bytes, 5 MB, or not at all.
+    let sharedSize = phase.hasPrefix("shared-skip") ? "\"size\" \"80\" " : phase == "shared-big" ? "\"size\" \"5000000\" " : ""
     session.appInfo = [
         9000: "\"appinfo\" { \"common\" { \"name\" \"Fixture Game\" \"type\" \"Game\" \"oslist\" \"windows\" } \"config\" { \"installdir\" \"Fixture Game\" } " +
             "\"depots\" { " +
@@ -1164,31 +1168,34 @@ func packageBuffer(apps: [UInt32], depots: [UInt32]) -> Data {
             "\"9004\" { \"config\" { \"oslist\" \"windows\" } \"manifests\" { \"public\" { \"gid\" \"444\" } } } " +
             "\"branches\" { \"public\" { \"buildid\" \"\(build)\" } } } }",
         9100: "\"appinfo\" { \"common\" { \"name\" \"Fixture Base\" \"type\" \"Game\" \"oslist\" \"windows\" } \"config\" { \"installdir\" \"Fixture Game\" } " +
-            "\"depots\" { \"9003\" { \"config\" { \"oslist\" \"windows\" } \"manifests\" { \"public\" { \"gid\" \"\(gidShared)\" \"download\" \"1\" } } } " +
+            "\"depots\" { \"9003\" { \"config\" { \"oslist\" \"windows\" } \"manifests\" { \"public\" { \"gid\" \"\(gidShared)\" \(sharedSize)\"download\" \"1\" } } } " +
             "\"branches\" { \"public\" { \"buildid\" \"7\" } } } }"]
     let fetcher = SteamLibraryFetcher(session: session)
     guard let app = try await fetcher.fetchInstallInfo(appID: 9000) else { require(false, "app info"); return }
     require(app.depots.first { $0.depotID == 9003 }?.publicManifestID == UInt64(gidShared), "the shared depot got its manifest from the owning app")
     require(app.sharedOwners[9100]?.installDir == "Fixture Game", "the owner of the shared depot is known for the record")
     let downloader = DepotDownloader(session: session)
-    if phase.hasPrefix("shared-") { session.noCodeApps = phase == "shared-refused" ? [9000, 9100] : [9100] }
+    if phase.hasPrefix("shared-") { session.noCodeApps = [9100] }
+    if phase == "shared-refused" || phase == "shared-big" || phase.hasPrefix("shared-skip") { session.noCodeDepots = [9003] }
     downloader.retriesSharedDepots = phase != "shared-off"
+    downloader.skipsRefusedSharedDepots = phase != "shared-skip-off"
     downloader.contentHosts = { _ in hosts }
     downloader.manifestCacheFolder = tmp.appendingPathComponent("manifest-cache")
     var lastProgress = SteamDownloadProgress()
+    let sharedFails = phase == "shared-big" || phase == "shared-skip-off"
     let licensed: Set<UInt32> = phase == "refused-licensed" ? [9001, 9003, 9004] : [9001, 9003]
     do {
         _ = try await downloader.install(app, steamApps: steamApps, ownedDepots: { licensed }) { lastProgress = $0 }
         print("RESULT install=ok")
     } catch {
         print("RESULT install=failed reason=\(SteamOwnedLibrary.reason(error))")
-        require(phase == "interrupt" || phase == "refused-licensed" || phase == "refused" || phase == "shared-off" || phase == "shared-refused", "install failed only where the phase expects it (\(error))")
+        require(phase == "interrupt" || phase == "refused-licensed" || phase == "refused" || phase == "shared-off" || sharedFails, "install failed only where the phase expects it (\(error))")
         if phase == "refused-licensed" { require(error as? SteamError == .depotKeyNotFound(9004), "a refusal for a depot the account is licensed for fails the install") }
         if phase == "shared-off" {
             require(error as? SteamError == .contentRefused(401) && !session.codeRequests.contains { $0.depot == 9003 && $0.app == 9000 }, "switched off: the refused shared depot fails the install, as before")
         }
-        if phase == "shared-refused" {
-            require(error as? SteamError == .contentRefused(401), "a shared depot refused under both apps still fails the install clearly")
+        if sharedFails {
+            require(error as? SteamError == .contentRefused(401) && loggedEvents.contains { $0.contains("retry=none skipped=0") }, "\(phase): a shared depot refused under both apps still fails the install clearly")
         }
         if phase == "refused" {
             require(error as? SteamError == .contentRefused(401), "every server refusing the file list is reported as a refusal, not a broken download (\(error))")
@@ -1198,6 +1205,12 @@ func packageBuffer(apps: [UInt32], depots: [UInt32]) -> Data {
                     "the log says which depot every server refused, with what")
             require(!loggedEvents.contains { $0.contains("auth=") }, "no authorization token in the log")
         }
+    }
+    if phase == "shared-refused" {
+        require(loggedEvents.contains { $0.contains("shared depot refused app=9000 depot=9003 owner=9000 status=401 size=0 retry=none skipped=1") }, "a refused shared depot without a named size is left out too, and the log says so")
+    }
+    if phase == "shared-skip" {
+        require(loggedEvents.contains { $0.contains("shared depot refused app=9000 depot=9003 owner=9000 status=401 size=80 retry=none skipped=1") }, "the log says the tiny shared depot was left out")
     }
     if phase == "shared-retry" {
         require(session.codeRequests.last { $0.depot == 9003 }?.app == 9000 && session.authRequests.last { $0.depot == 9003 }?.app == 9000, "a shared depot refused under its owner app is asked for as the game, with new authorization")
@@ -1210,7 +1223,7 @@ func packageBuffer(apps: [UInt32], depots: [UInt32]) -> Data {
     }
     let found = MadeiraDock.games(drive: drive)
     print("RESULT listed=\(found.filter { $0.id == 9000 && $0.installed }.count)")
-    if phase != "interrupt" && phase != "refused-licensed" && phase != "refused" && phase != "shared-off" && phase != "shared-refused" {
+    if phase != "interrupt" && phase != "refused-licensed" && phase != "refused" && phase != "shared-off" && phase != "shared-skip" && phase != "shared-refused" && !sharedFails {
         require(lastProgress.phase == .finishing && lastProgress.doneBytes == lastProgress.totalBytes && lastProgress.totalBytes > 0, "progress ends complete: \(lastProgress.doneBytes)/\(lastProgress.totalBytes)")
         // Keys are asked for with the app being installed; manifest codes and tokens with the app that owns the content.
         require(session.keyRequests.contains { $0.depot == 9001 && $0.app == 9000 } && session.keyRequests.contains { $0.depot == 9003 && $0.app == 9000 }, "depot keys are requested for the installed app")
@@ -1256,6 +1269,57 @@ func packageBuffer(apps: [UInt32], depots: [UInt32]) -> Data {
     }
 }
 
+/// (steam-licensed-language) A copy sold for German only: Steam refuses the English part, and the
+/// German one is another app's (depotfromapp), as in Black Ops II's three apps.
+@MainActor func licensedLanguage(_ fx: [String: Any], phase: String) async throws {
+    let tmp = URL(fileURLWithPath: fx["tmp"] as! String)
+    let steamApps = SteamInstallPaths.steamApps(drive: tmp.appendingPathComponent("drive_c"))
+    let session = ScriptedSession()
+    session.keys = [9001: hexData(fx["key"] as! String), 9003: hexData(fx["keyShared"] as! String)]
+    if phase == "lang-owned" { session.keys[9010] = session.keys[9003] }
+    session.requestCode = UInt64(fx["requestCode"] as! Int)
+    session.authToken = fx["auth"] as! String
+    func part(_ id: Int, _ language: String, _ gid: Int) -> String {
+        "\"\(id)\" { \"config\" { \"oslist\" \"windows\" \"language\" \"\(language)\" } \"manifests\" { \"public\" { \"gid\" \"\(gid)\" } } } "
+    }
+    let common = "\"common\" { \"name\" \"Fixture Game\" \"type\" \"Game\" \"oslist\" \"windows\" } \"config\" { \"installdir\" \"Fixture Game\" } "
+    session.appInfo = [
+        9000: "\"appinfo\" { " + common + "\"depots\" { " +
+            "\"9001\" { \"config\" { \"oslist\" \"windows\" } \"manifests\" { \"public\" { \"gid\" \"\(fx["gid1"] as! Int)\" } } } " +
+            part(9010, "english", 555) + part(9011, "french", 556) +
+            "\"9003\" { \"config\" { \"oslist\" \"windows\" \"language\" \"german\" } \"depotfromapp\" \"9100\" } " +
+            "\"branches\" { \"public\" { \"buildid\" \"1000\" } } } }",
+        9100: "\"appinfo\" { " + common + "\"depots\" { " + part(9003, "german", fx["gidShared"] as! Int) + "\"branches\" { \"public\" { \"buildid\" \"7\" } } } }"]
+    let fetcher = SteamLibraryFetcher(session: session)
+    let downloader = DepotDownloader(session: session)
+    downloader.takesLicensedLanguage = phase != "lang-off"
+    downloader.contentHosts = { _ in fx["hosts"] as! [String] }
+    downloader.manifestCacheFolder = tmp.appendingPathComponent("manifest-cache")
+    SteamLanguage.chooseForGame(9000, "english")
+    defer { SteamLanguage.chooseForGame(9000, nil) }
+    let licensed: Set<UInt32> = phase == "lang-none" ? [9001] : phase == "lang-owned" ? [9001, 9003, 9010] : [9001, 9003]
+    guard let chosen = try await fetcher.fetchInstallInfo(appID: 9000) else { require(false, "app info"); return }
+    require(chosen.installDepots().map(\.depotID).contains(9010) && chosen.depots.first { $0.depotID == 9003 }?.publicManifestID == nil,
+            "English is chosen, and the German part of the other app is not read yet")
+    let app = try await downloader.licensedLanguage(chosen, ownedDepots: { licensed }, fetch: { try await fetcher.fetchInstallInfo(appID: 9000) })
+    if phase == "lang-owned" {
+        require(app.depotLanguage == "english" && SteamLanguage.refused(9000) == nil && session.keyRequests.count == 1, "a copy with the chosen language keeps it, for one key request")
+        print("RESULT install=ok"); return
+    }
+    _ = try await downloader.install(app, steamApps: steamApps, ownedDepots: { licensed }) { _ in }
+    print("RESULT install=ok")
+    require(!session.keyRequests.contains { $0.depot == 9011 }, "a language the license does not list is never asked for")
+    if phase == "lang-licensed" {
+        require(SteamLanguage.gameChoice(9000) == "german" && SteamLanguage.refused(9000) == "english", "the game's language is the licensed one, and the page can say why")
+        require(loggedEvents.contains { $0.contains("[steam-language] app=9000 refused=english licensed=german") }, "the log says both languages")
+        SteamLanguage.chooseForGame(9000, "french")
+        require(SteamLanguage.refused(9000) == nil, "a choice by the player clears the note")
+    } else {
+        require(SteamLanguage.gameChoice(9000) == "english" && SteamLanguage.refused(9000) == nil, "the choice stays")
+        if phase == "lang-none" { require(loggedEvents.contains { $0.contains("refused=english licensed=none") }, "the log says no language is licensed") }
+    }
+}
+
 @main struct Harness {
     @MainActor static func main() async {
         setvbuf(stdout, nil, _IONBF, 0)
@@ -1263,7 +1327,7 @@ func packageBuffer(apps: [UInt32], depots: [UInt32]) -> Data {
         guard args.count >= 3, let raw = FileManager.default.contents(atPath: args[2]),
               let fx = try? JSONSerialization.jsonObject(with: raw) as? [String: Any] else { print("FAIL: fixture"); exit(2) }
         do {
-            if args[1] == "units" { try await units(fx) } else { try await install(fx, phase: args[1]) }
+            if args[1] == "units" { try await units(fx) } else if args[1].hasPrefix("lang-") { try await licensedLanguage(fx, phase: args[1]) } else { try await install(fx, phase: args[1]) }
         } catch {
             print("FAIL: \(args[1]) threw \(error)"); failures += 1
         }
@@ -1337,7 +1401,7 @@ try:
     if not native:
         compile_c(shim / 'CommonCrypto/cc_shim.c', ['-I', str(shim / 'CommonCrypto')])
         compile_c(shim / 'Compression/compression_shim.c', ['-I', str(shim / 'Compression')])
-    for name in ['zstddeclib.c', 'zstd_shim.c', 'lzma_shim.c', 'chunk_zip.c']:
+    for name in ['zstddeclib.c', 'zstd_shim.c', 'zstd_edu.c', 'lzma_shim.c', 'chunk_zip.c']:
         compile_c(steam / name)
 
     (work / 'stubs.swift').write_text(STUBS.replace('RELATIVE_ROOT', relative_root).replace('REASON', reason))
@@ -1511,11 +1575,27 @@ try:
 
     # ---- Steam gives no request code for a shared depot under its owner app (2K's depot 1523211 of app 1523210)
     state.refuse_without_code = True
-    for phase, install, folder in [('shared-retry', 'ok', 'root5'), ('shared-off', 'failed', 'root6'), ('shared-refused', 'failed', 'root7')]:
+    for phase, install, folder in [('shared-retry', 'ok', 'root5'), ('shared-off', 'failed', 'root6'), ('shared-refused', 'ok', 'root7'),
+                                   ('shared-skip', 'ok', 'root8'), ('shared-skip-off', 'failed', 'root9'), ('shared-big', 'failed', 'root10')]:
         state.reset_counters()
         result = run(phase, dict(fixture, tmp=str(work / folder)))
         require(result.get('install') == install and result.get('listed') == ('1' if install == 'ok' else '0'), f'{phase}: {result}')
+        if phase in ('shared-skip', 'shared-refused'):
+            apps = work / folder / 'drive_c/Program Files (x86)/Steam/steamapps'
+            record = (apps / 'appmanifest_9000.acf').read_text()
+            require('"9001"' in record and '"9003"' not in record and not (apps / 'common/Fixture Game/shared/lib.dat').exists(),
+                    f'{phase}: the game is installed whole, and its record does not name the part Steam refused')
     state.refuse_without_code = False
+
+    # ---- (steam-licensed-language) a copy without the chosen language: the licensed one is installed, whole
+    for phase, language, whole in [('lang-licensed', 'german', True), ('lang-off', 'english', False), ('lang-none', 'english', False), ('lang-owned', None, False)]:
+        state.reset_counters()
+        result = run(phase, dict(fixture, tmp=str(work / phase)))
+        apps = work / phase / 'drive_c/Program Files (x86)/Steam/steamapps'
+        require(result.get('install') == 'ok', f'{phase}: {result}')
+        if language:
+            require((apps / 'common/Fixture Game/shared/lib.dat').exists() == whole, f'{phase}: the language files are {"there" if whole else "missing, as before"}')
+            require(re.search(r'"language"\s+"%s"' % language, (apps / 'appmanifest_9000.acf').read_text()), f'{phase}: the record names {language}')
 finally:
     for server in servers:
         server.shutdown(); server.server_close()

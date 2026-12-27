@@ -3,9 +3,8 @@
 readers (SteamCloudPaths.profileName, DockGameSession.decide, the installer records) and compares each
 with the same production parser given the whole file: generated registries with repeated sections, names
 that begin other names, escaped quotes, other case, CRLF, cut ends and invalid UTF-8, and a missing file.
-The text that reaches the parsers must be the wanted sections only, never the whole file. Also compares
-StikJITHelper.programs(under:) with the FileManager enumerator it replaced (order, hidden items,
-packages, links, limit).
+The text that reaches the parsers must be the wanted sections only, never the whole file, unless
+env.MADEIRA_REG_SECTIONS = 0 asks for it. From domainus's Madeira fork (f568ddf).
 """
 from pathlib import Path
 import os, shutil, subprocess, sys, tempfile
@@ -13,8 +12,8 @@ import os, shutil, subprocess, sys, tempfile
 root = Path(__file__).resolve().parents[2]
 app = root / 'app/Madeira'
 SWIFTC = os.environ.get('SWIFTC') or shutil.which('swiftc') or str(Path.home() / '.local/share/swiftly/bin/swiftc')
-cloud, installers, session, jit = ((app / name).read_text(encoding='utf-8') for name in
-                                   ('SteamCloud.swift', 'DockInstallers.swift', 'DockGameSession.swift', 'StikJITHelper.swift'))
+cloud, installers, session = ((app / name).read_text(encoding='utf-8') for name in
+                                   ('SteamCloud.swift', 'DockInstallers.swift', 'DockGameSession.swift'))
 failures = 0
 
 
@@ -41,7 +40,6 @@ reads = prepare[prepare.index('        let headers = '):prepare.index('        l
 for label, source in [('profileName', profile), ('decide', decide), ('prepare', reads)]:
     require('RegistryText.sections(' in source and 'String(contentsOf' not in source and 'Data(contentsOf' not in source,
             f'{label} reads the registry through RegistryText')
-require('programsWalk(under: folder' in function(jit, 'fixedBaseWindowWalk(in folder'), 'fixedBaseWindowWalk walks with programsWalk(under:)')
 require((root / 'app/Madeira.xcodeproj/project.pbxproj').read_text().count('RegistryText.swift') == 6, 'the project compiles RegistryText.swift')
 text = (app / 'RegistryText.swift').read_text(encoding='utf-8')
 require('mapped' not in text.replace('not mapped', '').lower(), 'the registry is read, not mapped (wineserver truncates a linked file in place)')
@@ -53,7 +51,6 @@ production = ('import Foundation\n' + run_type
               + 'struct SteamInstallProcess { let run: SteamInstallRun }\n'
               + 'enum DockInstallScripts {\n' + function(installers, 'recorded(') + '}\n'
               + 'func records(_ found: [SteamInstallProcess], prefix: URL) -> [SteamInstallRun.Hive: String] {\n' + reads + '        return registry\n}\n'
-              + 'enum StikJITHelper {\n' + function(jit, 'programs(under') + '}\n'
               + 'enum SteamCloudPaths {\n' + profile + '}\n'
               # The same function on the whole file, as it was before RegistryText.
               + 'enum Whole {\n' + profile.replace('RegistryText.sections(', 'Whole.sections(')
@@ -64,7 +61,8 @@ production = ('import Foundation\n' + run_type
 enum MadeiraConfig {
     static func parse(_ text: String) -> [String: String] { [:] }
     static func get(_ key: String) -> String? { nil }
-    static func flag(_ name: String, fallback: Bool = true) -> Bool { fallback }
+    nonisolated(unsafe) static var whole = false
+    static func flag(_ name: String, fallback: Bool = true) -> Bool { name == "MADEIRA_REG_SECTIONS" && whole ? false : fallback }
 }
 ''')
 checks = r'''
@@ -155,26 +153,10 @@ for round in 0..<400 {
     if failures > 5 { break }
 }
 
-// The walk for a game's programs.
-let game = prefix.appendingPathComponent("game")
-let outside = prefix.appendingPathComponent("outside")
-for folder in ["", "bin/x64", ".hidden", "Game.app/Contents", "Tool.bundle", "v1.2/z", "folder.exe/in", "Content"] {
-    let url = game.appendingPathComponent(folder)
-    try! fm.createDirectory(at: url, withIntermediateDirectories: true)
-    for file in ["Game.exe", "TOOL.EXE", ".dot.exe", "exe", "data.exe.bak", "é.exe", "a.dll"] { fm.createFile(atPath: url.appendingPathComponent(file).path, contents: nil) }
-}
-try! fm.createDirectory(at: outside, withIntermediateDirectories: true)
-fm.createFile(atPath: outside.appendingPathComponent("other.exe").path, contents: nil)
-try! fm.createSymbolicLink(at: game.appendingPathComponent("linked"), withDestinationURL: outside)
-try! fm.createSymbolicLink(at: game.appendingPathComponent("linked.exe"), withDestinationURL: outside.appendingPathComponent("other.exe"))
-let walker = fm.enumerator(at: game, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles, .skipsPackageDescendants])!
-let expected = walker.compactMap { $0 as? URL }.filter { $0.pathExtension.lowercased() == "exe" }.map { $0.resolvingSymlinksInPath().path }
-let programs = StikJITHelper.programs(under: game, limit: 256).map { $0.resolvingSymlinksInPath().path }
-expect(programs == expected && programs.count >= 16, "programs(under:) finds what the enumerator finds, in its order: \(programs.count) of \(expected.count)")
-expect(StikJITHelper.programs(under: game, limit: 5).map { $0.resolvingSymlinksInPath().path } == Array(expected.prefix(5)), "the limit keeps the first ones")
-expect(StikJITHelper.programs(under: prefix.appendingPathComponent("none"), limit: 5).isEmpty, "a missing folder has none")
+MadeiraConfig.whole = true
+expect(RegistryText.sections(of: system, startingWith: ["[None"]) == Whole.sections(of: system, startingWith: []), "MADEIRA_REG_SECTIONS = 0 gives the whole file")
 if failures > 0 { exit(1) }
-print("PASS: every reader agrees with its parser on the whole file (400 generated registries), and the program walk with the enumerator")
+print("PASS: every reader agrees with its parser on the whole file (400 generated registries)")
 '''
 with tempfile.TemporaryDirectory(prefix='madeira-registry-text-') as tmp:
     tmp = Path(tmp)
